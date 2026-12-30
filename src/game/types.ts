@@ -1,5 +1,18 @@
 export type ToolId = 'clippers' | 'scissors' | 'razor';
 
+export type BladeDir = 'nw' | 'ne';
+
+export type BrushSize = 'S' | 'M' | 'L';
+
+export type DistractionType = 'hotTowel' | 'powderCloud' | 'magazine';
+
+export interface ActiveDistraction {
+  type: DistractionType;
+  remaining: number;
+  duration: number;
+  quote: string;
+}
+
 export type HairLayer = 'back' | 'leftSide' | 'rightSide' | 'crown' | 'bangs';
 
 export type GamePhase = 'title' | 'intro' | 'playing' | 'walkout' | 'reveal' | 'gameover';
@@ -150,6 +163,7 @@ export interface GameEvents {
   nickZone: NickZoneId | null;
   hazardTelegraph: HazardType | null;
   hazardTriggered: HazardType | null;
+  distractionTriggered: DistractionType | null;
   walkoutTriggered: boolean;
   urgentTick: boolean;
   revealPassed: boolean | null;
@@ -175,6 +189,12 @@ export interface GameState {
   nickMarks: NickMark[];
 
   activeTool: ToolId;
+  bladeDir: BladeDir;
+  brushSize: BrushSize;
+  zoomed: boolean;
+  stallsRemaining: number;
+  distraction: ActiveDistraction | null;
+  baldRatio: number; // 0..1 fraction of strands shaved to bare skin
   timeRemaining: number;
   timeLimit: number;
   passThreshold: number;

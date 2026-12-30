@@ -7,9 +7,13 @@ import {
   handlePointerMove,
   handlePointerUp,
   nextCustomer,
+  selectBrushSize,
   selectTool,
   startCustomerCutting,
   stepGame,
+  toggleBladeDir,
+  toggleZoom,
+  triggerDistraction,
 } from '../src/game/engine';
 import { HEAD_CX, HEAD_CY, MAX_STRIKES } from '../src/game/types';
 
@@ -33,25 +37,24 @@ describe('barber panic game engine', () => {
     startCustomerCutting(state);
     selectTool(state, 'razor');
 
-    // Clear nearby side hair first so ear is exposed, then swipe across outer left ear lobe (-86, 12)
-    for (const s of state.strands) {
-      if (s.layer === 'leftSide' || s.layer === 'back') s.length = 0;
-    }
-    handlePointerDown(state, { x: HEAD_CX - 112, y: HEAD_CY + 12 });
-    const ev1 = handlePointerMove(state, { x: HEAD_CX - 86, y: HEAD_CY + 12 });
+    // Clear nearby hair so ear is truly exposed, then swipe across outer left ear lobe (-86, 12)
+    for (const s of state.strands) s.length = 0;
+    // With default NW blade offset (-10, -10), cursor at (-76, 22) puts blade edge right on leftEar (-86, 12)
+    handlePointerDown(state, { x: HEAD_CX - 112, y: HEAD_CY + 22 });
+    const ev1 = handlePointerMove(state, { x: HEAD_CX - 76, y: HEAD_CY + 22 });
     expect(ev1.nickZone).toBe('leftEar');
     const angerAfterFirstNick = state.anger;
     expect(angerAfterFirstNick).toBeGreaterThanOrEqual(20);
     expect(state.nickMarks.length).toBe(1);
 
     // Immediate next frame on the same ear should be protected by cooldown
-    const ev2 = handlePointerMove(state, { x: HEAD_CX - 88, y: HEAD_CY + 14 });
+    const ev2 = handlePointerMove(state, { x: HEAD_CX - 78, y: HEAD_CY + 24 });
     expect(ev2.nickZone).toBeNull();
     expect(state.anger).toBe(angerAfterFirstNick);
 
     // After 0.5s cooldown passes, another graze triggers again
     stepGame(state, 0.5);
-    const ev3 = handlePointerMove(state, { x: HEAD_CX - 85, y: HEAD_CY + 10 });
+    const ev3 = handlePointerMove(state, { x: HEAD_CX - 75, y: HEAD_CY + 20 });
     expect(ev3.nickZone).toBe('leftEar');
     expect(state.anger).toBeGreaterThan(angerAfterFirstNick);
   });
@@ -92,12 +95,11 @@ describe('barber panic game engine', () => {
     startCustomerCutting(state);
     selectTool(state, 'razor');
     state.anger = 85;
-    for (const s of state.strands) {
-      if (s.layer === 'rightSide' || s.layer === 'back') s.length = 0;
-    }
+    for (const s of state.strands) s.length = 0;
 
-    handlePointerDown(state, { x: HEAD_CX + 115, y: HEAD_CY + 12 });
-    const ev = handlePointerMove(state, { x: HEAD_CX + 86, y: HEAD_CY + 12 });
+    // With NW blade offset (-10, -10), cursor at (+96, 22) puts blade edge right on rightEar (+86, 12)
+    handlePointerDown(state, { x: HEAD_CX + 125, y: HEAD_CY + 22 });
+    const ev = handlePointerMove(state, { x: HEAD_CX + 96, y: HEAD_CY + 22 });
 
     expect(state.anger).toBe(100);
     expect(ev.walkoutTriggered).toBe(true);
@@ -184,5 +186,81 @@ describe('barber panic game engine', () => {
     }
 
     expect(state.phase).toBe('gameover');
+  });
+
+  it('toggles directional blade (nw/ne), brush size (S/M/L), and zoom cleanly', () => {
+    const state = createInitialState(0);
+    beginShift(state);
+    startCustomerCutting(state);
+
+    expect(state.bladeDir).toBe('nw');
+    toggleBladeDir(state);
+    expect(state.bladeDir).toBe('ne');
+
+    expect(state.brushSize).toBe('M');
+    selectBrushSize(state, 'S');
+    expect(state.brushSize).toBe('S');
+
+    expect(state.zoomed).toBe(false);
+    toggleZoom(state);
+    expect(state.zoomed).toBe(true);
+  });
+
+  it('uses directional blade orientation so angling away from an ear avoids nicking it', () => {
+    const state = createInitialState(0);
+    beginShift(state);
+    startCustomerCutting(state);
+    selectTool(state, 'razor');
+    selectBrushSize(state, 'S');
+    for (const s of state.strands) {
+      if (s.layer === 'leftSide' || s.layer === 'back') s.length = 0;
+    }
+
+    // Cursor sits just to the right of the left ear lobe at (-73, 12).
+    // Pointing blade NE (up-right, away from left ear) keeps the sharp edge clear of (-86, 12)!
+    state.bladeDir = 'ne';
+    handlePointerDown(state, { x: HEAD_CX - 73, y: HEAD_CY + 14 });
+    const safeEv = handlePointerMove(state, { x: HEAD_CX - 73, y: HEAD_CY + 10 });
+    expect(safeEv.nickZone).toBeNull();
+    handlePointerUp(state);
+
+    // Pointing blade NW (up-left, directly INTO the left ear) reaches (-86, 12) and nicks!
+    state.bladeDir = 'nw';
+    handlePointerDown(state, { x: HEAD_CX - 64, y: HEAD_CY + 30 });
+    const nickEv = handlePointerMove(state, { x: HEAD_CX - 76, y: HEAD_CY + 20 });
+    expect(nickEv.nickZone).toBe('leftEar');
+  });
+
+  it('funny distraction/stall drops anger and blinds over-cut detection while active, letting you shave bald without walkout', () => {
+    const state = createInitialState(0);
+    beginShift(state);
+    // Advance to customer 2 (Mohawk, where center crown has high targetLength -> over-cutting hurts!)
+    nextCustomer(state);
+    startCustomerCutting(state);
+    state.anger = 65;
+
+    const stallEv = triggerDistraction(state);
+    expect(stallEv.distractionTriggered).not.toBeNull();
+    expect(state.distraction).not.toBeNull();
+    expect(state.anger).toBeLessThan(65);
+    expect(state.stallsRemaining).toBe(2);
+
+    const angerWhileStalled = state.anger;
+    // Shave right across the prized Mohawk center while customer has a hot towel / magazine / powder in face!
+    selectTool(state, 'razor');
+    selectBrushSize(state, 'L');
+    handlePointerDown(state, { x: HEAD_CX - 40, y: HEAD_CY - 95 });
+    handlePointerMove(state, { x: HEAD_CX + 40, y: HEAD_CY - 95 });
+    handlePointerUp(state);
+
+    // Customer couldn't see the crime -> zero over-cut anger gained while distracted!
+    expect(state.anger).toBe(angerWhileStalled);
+    expect(state.baldRatio).toBeGreaterThan(0);
+
+    // Distraction wears off after its duration (~4.6s)
+    stepGame(state, 2.0);
+    stepGame(state, 2.0);
+    stepGame(state, 1.5);
+    expect(state.distraction).toBeNull();
   });
 });

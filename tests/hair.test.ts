@@ -142,4 +142,79 @@ describe('hair strand generation and cutting mechanics', () => {
     const overcutEval = evaluateHairMatch(overcutStrands, 0);
     expect(overcutEval.matchScore).toBeLessThan(excessEval.matchScore);
   });
+
+  it('scales tool cutting swath with brushSize (S < M < L) and supports shaving 100% bald with razor', () => {
+    const cut = getHaircutById('bob');
+    const smallStrands = createStrandsForHaircut(cut);
+    const largeStrands = createStrandsForHaircut(cut);
+
+    const resS = applyToolStroke(
+      smallStrands,
+      'clippers',
+      { x: -15, y: -90 },
+      { x: 15, y: -90 },
+      '#222',
+      1.0,
+      undefined,
+      { brushSize: 'S', bladeDir: 'nw' }
+    );
+    const resL = applyToolStroke(
+      largeStrands,
+      'clippers',
+      { x: -15, y: -90 },
+      { x: 15, y: -90 },
+      '#222',
+      1.0,
+      undefined,
+      { brushSize: 'L', bladeDir: 'nw' }
+    );
+
+    expect(resL.strandsCut).toBeGreaterThan(resS.strandsCut);
+
+    // Razor with Large brush sweeping the whole head can shave strands all the way to 0 (fully bald)
+    const baldStrands = createStrandsForHaircut(cut);
+    for (let y = -120; y <= 90; y += 22) {
+      applyToolStroke(
+        baldStrands,
+        'razor',
+        { x: -110, y },
+        { x: 110, y },
+        '#222',
+        1.0,
+        undefined,
+        { brushSize: 'L', bladeDir: 'nw' }
+      );
+    }
+    const bareCount = baldStrands.filter((s) => s.length === 0).length;
+    expect(bareCount / baldStrands.length).toBeGreaterThan(0.95);
+  });
+
+  it('makes scissors gentler on minor over-cuts than clippers as a precision shaping strategy', () => {
+    const cut = getHaircutById('bob');
+    const sClip = createStrandsForHaircut(cut);
+    const sScis = createStrandsForHaircut(cut);
+
+    const clipRes = applyToolStroke(
+      sClip,
+      'clippers',
+      { x: -45, y: -70 },
+      { x: 45, y: -70 },
+      '#222',
+      1.0,
+      undefined,
+      { brushSize: 'M', bladeDir: 'nw' }
+    );
+    const scisRes = applyToolStroke(
+      sScis,
+      'scissors',
+      { x: -45, y: -70 },
+      { x: 45, y: -70 },
+      '#222',
+      1.0,
+      undefined,
+      { brushSize: 'M', bladeDir: 'nw' }
+    );
+
+    expect(clipRes.overcutAngerDelta).toBeGreaterThan(scisRes.overcutAngerDelta);
+  });
 });

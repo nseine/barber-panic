@@ -1,7 +1,16 @@
-import { applyToolStroke, createStrandsForHaircut, evaluateHairMatch, stepHairPhysics } from './hair';
+import {
+  applyToolStroke,
+  computeBaldRatio,
+  createStrandsForHaircut,
+  evaluateHairMatch,
+  getBladeEdgeOffset,
+  stepHairPhysics,
+} from './hair';
 import { generateCustomerAppearance, getHaircutForCustomer } from './haircuts';
 import {
   ActiveHazard,
+  BrushSize,
+  DistractionType,
   GameEvents,
   GameState,
   HazardType,
@@ -16,6 +25,28 @@ import {
 
 const NICK_COOLDOWN_SEC = 0.45;
 const WALKOUT_ANIM_SEC = 1.35;
+const STALLS_PER_CUSTOMER = 3;
+
+const DISTRACTION_DECK: { type: DistractionType; duration: number; angerDrop: number; quote: string }[] = [
+  {
+    type: 'hotTowel',
+    duration: 4.6,
+    angerDrop: 24,
+    quote: 'HOT TOWEL! "Mmm, eucalyptus! Can\'t see a thing!"',
+  },
+  {
+    type: 'powderCloud',
+    duration: 4.0,
+    angerDrop: 20,
+    quote: 'POOF! "Trust the process, boss!"',
+  },
+  {
+    type: 'magazine',
+    duration: 4.4,
+    angerDrop: 22,
+    quote: '"Read this gossip mag while I blend!"',
+  },
+];
 
 const OVERCUT_SHOUTS = [
   'HEY! TOO SHORT!',
@@ -46,6 +77,7 @@ function emptyEvents(): GameEvents {
     nickZone: null,
     hazardTelegraph: null,
     hazardTriggered: null,
+    distractionTriggered: null,
     walkoutTriggered: false,
     urgentTick: false,
     revealPassed: null,
@@ -112,6 +144,10 @@ function setupCustomerRound(state: GameState, customerIndex: number): void {
   state.anger = customer.isVip ? 10 : 0;
   state.nicksCount = 0;
   state.nickCooldowns = { leftEar: 0, rightEar: 0, face: 0, neck: 0 };
+  state.stallsRemaining = STALLS_PER_CUSTOMER;
+  state.distraction = null;
+  state.baldRatio = 0;
+  state.zoomed = false;
 
   state.headOffsetX = 0;
   state.headOffsetY = 0;
@@ -159,6 +195,12 @@ export function createInitialState(bestShiftTips = 0): GameState {
     nickMarks: [],
 
     activeTool: 'clippers',
+    bladeDir: 'nw',
+    brushSize: 'M',
+    zoomed: false,
+    stallsRemaining: STALLS_PER_CUSTOMER,
+    distraction: null,
+    baldRatio: 0,
     timeRemaining: haircut.baseTimeSec,
     timeLimit: haircut.baseTimeSec,
     passThreshold: haircut.basePassScore,
@@ -200,6 +242,9 @@ export function beginShift(state: GameState): void {
   state.streak = 0;
   state.bestStreak = 0;
   state.activeTool = 'clippers';
+  state.bladeDir = 'nw';
+  state.brushSize = 'M';
+  state.zoomed = false;
   setupCustomerRound(state, 1);
 }
 
@@ -216,6 +261,37 @@ export function startCustomerCutting(state: GameState): void {
 
 export function selectTool(state: GameState, tool: ToolId): void {
   state.activeTool = tool;
+}
+
+export function toggleBladeDir(state: GameState): void {
+  state.bladeDir = state.bladeDir === 'nw' ? 'ne' : 'nw';
+}
+
+export function selectBrushSize(state: GameState, size: BrushSize): void {
+  state.brushSize = size;
+}
+
+export function toggleZoom(state: GameState): void {
+  state.zoomed = !state.zoomed;
+}
+
+export function triggerDistraction(state: GameState): GameEvents {
+  const events = emptyEvents();
+  if (state.phase !== 'playing' || state.stallsRemaining <= 0) return events;
+
+  const usedIdx = STALLS_PER_CUSTOMER - state.stallsRemaining;
+  const pick = DISTRACTION_DECK[usedIdx % DISTRACTION_DECK.length];
+  state.stallsRemaining--;
+  state.anger = Math.max(0, state.anger - pick.angerDrop);
+  state.distraction = {
+    type: pick.type,
+    remaining: pick.duration,
+    duration: pick.duration,
+    quote: pick.quote,
+  };
+  events.distractionTriggered = pick.type;
+  setCallout(state, pick.quote, 'happy', 1.8);
+  return events;
 }
 
 function setCallout(
@@ -288,16 +364,26 @@ function applyStrokeAndHazards(
 ): void {
   if (state.phase !== 'playing') return;
 
-  // 1. Cut hair strands
+  // Offset stroke to the directional active blade edge (NW or NE) so angling away protects skin!
+  const edge = getBladeEdgeOffset(state.activeTool, state.bladeDir, state.brushSize);
+  const b1: Vec2 = { x: p1Local.x + edge.x, y: p1Local.y + edge.y };
+  const b2: Vec2 = { x: p2Local.x + edge.x, y: p2Local.y + edge.y };
+
+  // 1. Cut hair strands along the active blade edge
   const cutRes = applyToolStroke(
     state.strands,
     state.activeTool,
-    p1Local,
-    p2Local,
+    b1,
+    b2,
     state.customer.hairColor,
     state.customer.irritability,
-    (pt) => headLocalToWorld(state, pt)
+    (pt) => headLocalToWorld(state, pt),
+    { brushSize: state.brushSize, bladeDir: state.bladeDir }
   );
+
+  if (cutRes.strandsCut > 0) {
+    state.baldRatio = computeBaldRatio(state.strands);
+  }
 
   if (cutRes.newClippings.length > 0) {
     state.clippings.push(...cutRes.newClippings);
@@ -311,7 +397,8 @@ function applyStrokeAndHazards(
 
   events.cutSnips += cutRes.strandsCut;
 
-  if (cutRes.overcutAngerDelta > 0) {
+  // If the customer is blinded/distracted (hot towel / powder / magazine), they CANNOT see over-cuts!
+  if (cutRes.overcutAngerDelta > 0 && !state.distraction) {
     events.overcutTriggered = true;
     state.screenShake = Math.max(state.screenShake, 5.5);
     addAnger(state, cutRes.overcutAngerDelta, events);
@@ -322,11 +409,12 @@ function applyStrokeAndHazards(
 
   if (state.phase !== 'playing') return;
 
-  // 2. Check sensitive skin / ear / face / neck nicks.
-  //    Actively slicing hair shields the face/neck (and thick shaggy hair shields the ears),
-  //    while slipping onto an exposed ear lobe or bare face still triggers a real nick!
-  const midLocal: Vec2 = { x: (p1Local.x + p2Local.x) / 2, y: (p1Local.y + p2Local.y) / 2 };
-  const hitZone = detectNickZone(p2Local) ?? detectNickZone(midLocal);
+  // 2. Check sensitive skin / ear / face / neck nicks at the active directional blade edge.
+  //    Scissors are safe around the face (precision bang-shaping strategy!),
+  //    and actively slicing hair shields face/neck (or shaggy hair over ears).
+  const midEdge: Vec2 = { x: (b1.x + b2.x) / 2, y: (b1.y + b2.y) / 2 };
+  const hitZone = detectNickZone(b2) ?? detectNickZone(midEdge);
+  if (hitZone === 'face' && state.activeTool === 'scissors') return;
   if (
     hitZone &&
     cutRes.strandsCut > 0 &&
@@ -338,20 +426,22 @@ function applyStrokeAndHazards(
     state.nickCooldowns[hitZone] = NICK_COOLDOWN_SEC;
     state.nicksCount++;
     events.nickZone = hitZone;
+    // Physical pain immediately snaps the customer out of any distraction!
+    state.distraction = null;
 
     const baseDamage = state.activeTool === 'razor' ? 28 : state.activeTool === 'clippers' ? 18 : 10;
     const damage = Math.round(baseDamage * state.customer.irritability);
 
     state.nickMarks.push({
       zone: hitZone,
-      x: p2Local.x,
-      y: p2Local.y,
+      x: b2.x,
+      y: b2.y,
       angle: (Math.random() - 0.5) * 0.9,
     });
     if (state.nickMarks.length > 12) state.nickMarks.shift();
 
     // Red ouch burst sparks
-    const wPos = headLocalToWorld(state, p2Local);
+    const wPos = headLocalToWorld(state, b2);
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
       state.sparks.push({
@@ -624,6 +714,7 @@ export function stepGame(state: GameState, rawDt: number): GameEvents {
     if (ev.nickZone) merged.nickZone = ev.nickZone;
     if (ev.hazardTelegraph) merged.hazardTelegraph = ev.hazardTelegraph;
     if (ev.hazardTriggered) merged.hazardTriggered = ev.hazardTriggered;
+    if (ev.distractionTriggered) merged.distractionTriggered = ev.distractionTriggered;
     merged.walkoutTriggered = merged.walkoutTriggered || ev.walkoutTriggered;
     merged.urgentTick = merged.urgentTick || ev.urgentTick;
     if (ev.revealPassed !== null) merged.revealPassed = ev.revealPassed;
@@ -641,6 +732,16 @@ function stepGameSubstep(state: GameState, dt: number): GameEvents {
   if (state.callout) {
     state.callout.remaining -= dt;
     if (state.callout.remaining <= 0) state.callout = null;
+  }
+
+  if (state.distraction) {
+    state.distraction.remaining -= dt;
+    if (state.distraction.remaining <= 0) {
+      state.distraction = null;
+      if (state.phase === 'playing' && state.baldRatio > 0.7 && state.haircut.id !== 'bald') {
+        setCallout(state, 'WAIT... WHY IS MY HEAD COLD?!', 'warn', 1.6);
+      }
+    }
   }
 
   for (const k of ['leftEar', 'rightEar', 'face', 'neck'] as NickZoneId[]) {

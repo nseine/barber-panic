@@ -1,4 +1,6 @@
 import {
+  BladeDir,
+  BrushSize,
   CutResult,
   CutSpark,
   HairClipping,
@@ -10,6 +12,36 @@ import {
   ToolId,
   Vec2,
 } from './types';
+
+export interface StrokeOptions {
+  brushSize?: BrushSize;
+  bladeDir?: BladeDir;
+}
+
+export function getBrushSizeMultiplier(size: BrushSize): number {
+  return size === 'S' ? 0.55 : size === 'L' ? 1.55 : 1.0;
+}
+
+/**
+ * Computes the directional active blade edge offset in head-local/world pixels.
+ * 'nw' points up-left (-0.707, -0.707); 'ne' points up-right (+0.707, -0.707).
+ */
+export function getBladeEdgeOffset(tool: ToolId, bladeDir: BladeDir, brushSize: BrushSize): Vec2 {
+  const baseReach = tool === 'razor' ? 14 : tool === 'clippers' ? 12 : 10;
+  const reach = baseReach * (brushSize === 'S' ? 0.8 : brushSize === 'L' ? 1.2 : 1.0);
+  const dx = bladeDir === 'nw' ? -0.7071 : 0.7071;
+  const dy = -0.7071;
+  return { x: dx * reach, y: dy * reach };
+}
+
+export function computeBaldRatio(strands: HairStrand[]): number {
+  if (strands.length === 0) return 0;
+  let bare = 0;
+  for (const s of strands) {
+    if (s.length <= 0.03) bare++;
+  }
+  return bare / strands.length;
+}
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -187,7 +219,8 @@ export function applyToolStroke(
   p2: Vec2,
   hairColor: string,
   irritability: number,
-  worldTransform?: (local: Vec2) => Vec2
+  worldTransform?: (local: Vec2) => Vec2,
+  options?: StrokeOptions
 ): CutResult {
   const newClippings: HairClipping[] = [];
   const sparks: CutSpark[] = [];
@@ -196,13 +229,19 @@ export function applyToolStroke(
   let cleanCutCount = 0;
   let overcutAngerDelta = 0;
 
+  const brushSize: BrushSize = options?.brushSize ?? 'M';
+  const sizeMult = getBrushSizeMultiplier(brushSize);
+
   const swipeDx = p2.x - p1.x;
   const swipeDy = p2.y - p1.y;
 
-  const hitRadius = tool === 'clippers' ? 30 : tool === 'razor' ? 18 : 10;
+  const baseRadius = tool === 'clippers' ? 28 : tool === 'razor' ? 19 : 11;
+  const hitRadius = baseRadius * sizeMult;
   const hitRadiusSq = hitRadius * hitRadius;
-  const rustleRadiusSq = 56 * 56;
+  const rustleRadiusSq = Math.max(44, hitRadius * 1.9) ** 2;
   const minFloor = tool === 'razor' ? 0 : tool === 'clippers' ? 0.08 : 0.14;
+  // Scissors are calm precision shaping tools (0.45x overcut anger vs clippers/razor)
+  const toolAngerFactor = tool === 'scissors' ? 0.45 : tool === 'razor' ? 1.15 : 1.0;
 
   for (const s of strands) {
     if (s.length <= minFloor + 0.005) continue;
@@ -227,12 +266,12 @@ export function applyToolStroke(
       // Wide buzz: snaps aggressively to stubble near root/lower half, otherwise buzzes below contact
       newLen = v < 0.45 ? minFloor : clamp(v * s.length - 0.12, minFloor, s.length);
     } else {
-      // Razor: shaves clean down to bare skin (0)
-      newLen = v < 0.55 ? 0 : clamp(v * s.length - 0.16, 0, s.length);
+      // Razor: shaves clean all the way down to glossy bare skin (0.00)
+      newLen = v < 0.65 || brushSize === 'L' ? 0 : clamp(v * s.length - 0.22, 0, s.length);
     }
 
     const cutAmount = s.length - newLen;
-    if (cutAmount < 0.025) continue;
+    if (cutAmount < 0.02) continue;
 
     const oldLen = s.length;
     s.length = newLen;
@@ -249,7 +288,7 @@ export function applyToolStroke(
       const incremental = Math.max(0, totalDeficit - s.penalizedDeficit);
       if (incremental > 0.01) {
         s.penalizedDeficit = Math.max(s.penalizedDeficit, totalDeficit);
-        overcutAngerDelta += incremental * 4.8 * irritability;
+        overcutAngerDelta += incremental * 4.8 * irritability * toolAngerFactor;
         overcutCount++;
         wasOvercut = true;
       }

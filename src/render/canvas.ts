@@ -1,4 +1,5 @@
 import {
+  ActiveDistraction,
   CustomerAppearance,
   GameState,
   HairLayer,
@@ -14,6 +15,7 @@ import {
   WORLD_W,
 } from '../game/types';
 import { worldToHeadLocal } from '../game/engine';
+import { computeBaldRatio, getBladeEdgeOffset, getBrushSizeMultiplier } from '../game/hair';
 
 function shadeHex(hex: string, amount: number): string {
   const clean = hex.replace('#', '');
@@ -34,6 +36,8 @@ interface PortraitOptions {
   timeSec: number;
   showDangerGlow?: boolean;
   activeTool?: ToolId;
+  distraction?: ActiveDistraction | null;
+  baldRatio?: number;
 }
 
 function drawHairLayer(
@@ -452,6 +456,116 @@ function drawCustomerHead(
   drawHairLayer(ctx, strands, 'rightSide', customer, useTargetLengths);
   drawHairLayer(ctx, strands, 'crown', customer, useTargetLengths);
   drawHairLayer(ctx, strands, 'bangs', customer, useTargetLengths);
+
+  // 8. Glossy Cue-Ball Bald Head Shine! (appears when >= 72% bare skin!)
+  const effectiveBald = useTargetLengths ? computeBaldRatio(strands.map((s) => ({ ...s, length: s.targetLength }))) : (opts.baldRatio ?? computeBaldRatio(strands));
+  if (effectiveBald >= 0.72) {
+    const shineAlpha = Math.min(1, (effectiveBald - 0.7) / 0.28);
+    ctx.save();
+    ctx.globalAlpha = shineAlpha * 0.65;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(-26, -54, 18, 8, -0.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(-8, -68, 7, 4, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Twinkling 4-point cartoon sparkle star!
+    const twinkle = 0.65 + 0.35 * Math.sin(timeSec * 7.5);
+    const drawStar = (sx: number, sy: number, r: number) => {
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.scale(twinkle, twinkle);
+      ctx.fillStyle = '#fff9c4';
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        const rad = i % 2 === 0 ? r : r * 0.28;
+        if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+        else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    };
+    ctx.globalAlpha = shineAlpha;
+    drawStar(-30, -56, 11);
+    drawStar(24, -64, 7);
+    ctx.restore();
+  }
+
+  // 9. Hilarious Distraction / Stall Visual Gags covering the customer's eyes!
+  if (!useTargetLengths && opts.distraction) {
+    const d = opts.distraction;
+    ctx.save();
+    if (d.type === 'hotTowel') {
+      // Plush steaming white spa towel strapped right across their eyes!
+      ctx.fillStyle = '#fffdf8';
+      ctx.strokeStyle = '#2d2438';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(-72, -16, 144, 46, 16);
+      ctx.fill();
+      ctx.stroke();
+      // Towel fold seams
+      ctx.strokeStyle = '#d8dce8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-60, 4);
+      ctx.lineTo(60, 4);
+      ctx.moveTo(-54, 15);
+      ctx.lineTo(54, 15);
+      ctx.stroke();
+      // Rising spa steam curls
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.lineWidth = 3;
+      for (const sx of [-32, 0, 32]) {
+        const lift = (timeSec * 24 + Math.abs(sx)) % 18;
+        ctx.beginPath();
+        ctx.moveTo(sx, -18 - lift);
+        ctx.quadraticCurveTo(sx + 6, -26 - lift, sx - 2, -34 - lift);
+        ctx.stroke();
+      }
+    } else if (d.type === 'powderCloud') {
+      // Giant fluffy cartoon talcum powder cloud in front of their eyes!
+      for (let i = 0; i < 7; i++) {
+        const px = -48 + i * 16 + Math.sin(timeSec * 5 + i) * 5;
+        const py = 10 + Math.cos(timeSec * 4 + i * 1.3) * 7;
+        const pr = 19 + (i % 3) * 5;
+        ctx.fillStyle = 'rgba(255, 253, 248, 0.94)';
+        ctx.strokeStyle = 'rgba(180, 175, 195, 0.6)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(px, py, pr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else if (d.type === 'magazine') {
+      // Glossy barbershop gossip magazine held up over their eyes!
+      ctx.translate(0, 20);
+      ctx.rotate(Math.sin(timeSec * 3.5) * 0.04);
+      ctx.fillStyle = '#ff4d8d';
+      ctx.strokeStyle = '#1e1628';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(-58, -32, 116, 78, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffd23f';
+      ctx.font = '900 15px "Impact", "Arial Black", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('HAIR TODAY!', 0, -10);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 10px system-ui, sans-serif';
+      ctx.fillText('★ HOT GOSSIP ★', 0, 8);
+      ctx.fillText('TOP 10 MULLETS', 0, 24);
+    }
+    ctx.restore();
+  }
 }
 
 function drawBarbershopBackdrop(ctx: CanvasRenderingContext2D, timeSec: number): void {
@@ -528,68 +642,123 @@ function drawToolCursor(ctx: CanvasRenderingContext2D, state: GameState, timeSec
   if (!state.pointerWorld || state.phase !== 'playing') return;
   const { x, y } = state.pointerWorld;
   const active = state.pointerDown;
+  const dirSign = state.bladeDir === 'nw' ? -1 : 1; // -1 = NW (up-left), +1 = NE (up-right)
+  const dirAngle = state.bladeDir === 'nw' ? -Math.PI * 0.75 : -Math.PI * 0.25;
+  const sizeMult = getBrushSizeMultiplier(state.brushSize);
+  const edgeOffset = getBladeEdgeOffset(state.activeTool, state.bladeDir, state.brushSize);
+  const baseRadius = state.activeTool === 'clippers' ? 28 : state.activeTool === 'razor' ? 19 : 11;
+  const radius = baseRadius * sizeMult;
+
+  const ex = x + edgeOffset.x;
+  const ey = y + edgeOffset.y;
 
   ctx.save();
-  ctx.translate(x, y);
 
-  // Subtle cutting-radius ring
-  const radius = state.activeTool === 'clippers' ? 30 : state.activeTool === 'razor' ? 18 : 12;
+  // 1. Directional active cutting-edge arc centered on the sharp blade edge (ex, ey)
+  //    Glowing solid arc faces the cutting direction (NW or NE); faint dotted guard faces away!
   ctx.strokeStyle =
     state.activeTool === 'razor'
       ? active
-        ? 'rgba(255, 45, 75, 0.85)'
-        : 'rgba(255, 45, 75, 0.4)'
-      : active
-        ? 'rgba(255, 224, 102, 0.9)'
-        : 'rgba(255, 255, 255, 0.55)';
-  ctx.lineWidth = active ? 3 : 2;
+        ? 'rgba(255, 45, 75, 0.95)'
+        : 'rgba(255, 45, 75, 0.58)'
+      : state.activeTool === 'scissors'
+        ? active
+          ? 'rgba(46, 213, 180, 0.95)'
+          : 'rgba(46, 213, 180, 0.65)'
+        : active
+          ? 'rgba(255, 214, 70, 0.95)'
+          : 'rgba(255, 255, 255, 0.7)';
+  ctx.lineWidth = active ? 3.5 : 2.5;
   ctx.beginPath();
-  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.arc(ex, ey, radius, dirAngle - 1.35, dirAngle + 1.35);
   ctx.stroke();
 
-  // Stylized tool icon slightly offset so the cutting point stays clear
+  // Safe guard back-arc (faint dashed)
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.arc(ex, ey, radius, dirAngle + 1.45, dirAngle - 1.45 + Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Scissors precision strategy: dashed barber cut-line showing exact shear trim plane!
+  if (state.activeTool === 'scissors') {
+    const lineHalf = 24 * sizeMult;
+    const perpX = -Math.sin(dirAngle);
+    const perpY = Math.cos(dirAngle);
+    ctx.strokeStyle = active ? 'rgba(46, 213, 180, 0.95)' : 'rgba(255, 255, 255, 0.75)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(ex - perpX * lineHalf, ey - perpY * lineHalf);
+    ctx.lineTo(ex + perpX * lineHalf, ey + perpY * lineHalf);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // 2. Stylized directional tool handle pointing clearly NW (↖) or NE (↗)
+  ctx.translate(x, y);
+  ctx.scale(dirSign < 0 ? 1 : -1, 1); // mirror horizontally for NE vs NW!
+
   if (state.activeTool === 'clippers') {
     const jitter = active ? Math.sin(timeSec * 90) * 1.8 : 0;
-    ctx.translate(16 + jitter, 22);
-    ctx.rotate(-0.45);
-    // Body
+    const sc = 0.78 + sizeMult * 0.26;
+    ctx.translate(12 + jitter, 14);
+    ctx.rotate(-Math.PI * 0.25); // points up-left (NW) in local unmirrored space!
+    ctx.scale(sc, sc);
     ctx.fillStyle = '#e03e52';
     ctx.strokeStyle = '#1b1420';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.roundRect(-14, -4, 28, 42, 8);
+    ctx.roundRect(-13, -4, 26, 38, 8);
     ctx.fill();
     ctx.stroke();
-    // Metal blade comb
-    ctx.fillStyle = '#d4dae4';
+    // Metal cutting guard teeth at the tip
+    ctx.fillStyle = '#e4eaf2';
     ctx.fillRect(-16, -15, 32, 13);
     ctx.strokeRect(-16, -15, 32, 13);
   } else if (state.activeTool === 'scissors') {
-    const open = active ? Math.abs(Math.sin(timeSec * 28)) * 0.28 : 0.22;
-    ctx.translate(10, 14);
+    const open = active ? Math.abs(Math.sin(timeSec * 28)) * 0.26 : 0.2;
+    ctx.translate(8, 10);
+    ctx.rotate(-Math.PI * 0.25);
     ctx.strokeStyle = '#e6ecf5';
-    ctx.lineWidth = 4.5;
+    ctx.lineWidth = 4;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(-12, -12);
-    ctx.lineTo(14 * Math.cos(open), 14 * Math.sin(open) + 12);
-    ctx.moveTo(-12, -12);
-    ctx.lineTo(14 * Math.cos(-open) - 4, 14 * Math.sin(-open) + 18);
+    ctx.moveTo(-4, -18);
+    ctx.lineTo(14 * Math.sin(open) + 6, 14);
+    ctx.moveTo(-4, -18);
+    ctx.lineTo(-14 * Math.sin(open) - 6, 14);
+    ctx.stroke();
+    // Teal precision finger rings
+    ctx.strokeStyle = '#1d9a8f';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(8, 19, 5.5, 0, Math.PI * 2);
+    ctx.arc(-8, 19, 5.5, 0, Math.PI * 2);
     ctx.stroke();
   } else {
-    // Gleaming straight razor
-    ctx.translate(14, 14);
-    ctx.rotate(-0.65);
-    ctx.fillStyle = '#edf3fa';
+    // Gleaming angled straight razor pointing NW / NE
+    ctx.translate(10, 10);
+    ctx.rotate(-Math.PI * 0.25);
+    ctx.fillStyle = '#f2f7fc';
     ctx.strokeStyle = '#1b1420';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(-20, -6, 26, 10, 2);
+    ctx.roundRect(-6, -24, 10, 26, 2);
     ctx.fill();
+    ctx.stroke();
+    // Red sharp-edge glint line on cutting edge
+    ctx.strokeStyle = '#ff334b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-6, -22);
+    ctx.lineTo(-6, 0);
     ctx.stroke();
     ctx.fillStyle = '#242030';
     ctx.beginPath();
-    ctx.roundRect(4, -5, 24, 9, 4);
+    ctx.roundRect(-5, 2, 10, 24, 4);
     ctx.fill();
     ctx.stroke();
   }
@@ -685,7 +854,8 @@ function drawHazardTelegraphBanner(ctx: CanvasRenderingContext2D, state: GameSta
 export function renderMainCanvas(
   ctx: CanvasRenderingContext2D,
   state: GameState,
-  timeSec: number
+  timeSec: number,
+  skipOverlays = false
 ): void {
   ctx.save();
 
@@ -714,6 +884,8 @@ export function renderMainCanvas(
     timeSec,
     showDangerGlow: state.phase === 'playing',
     activeTool: state.activeTool,
+    distraction: state.distraction,
+    baldRatio: state.baldRatio,
   });
   ctx.restore();
 
@@ -745,12 +917,43 @@ export function renderMainCanvas(
     ctx.restore();
   }
 
-  // Speech & Hazard telegraph callouts
+  // Live tool cursor (stays aligned with zoomed world coords!)
+  drawToolCursor(ctx, state, timeSec);
+
+  if (!skipOverlays) {
+    renderHudOverlays(ctx, state, timeSec);
+  }
+
+  ctx.restore();
+}
+
+export function renderHudOverlays(
+  ctx: CanvasRenderingContext2D,
+  state: GameState,
+  timeSec: number
+): void {
+  // Speech, Distraction status & Hazard telegraph callouts stay crisp & unzoomed!
   drawSpeechCallout(ctx, state);
   drawHazardTelegraphBanner(ctx, state, timeSec);
 
-  // Live tool cursor
-  drawToolCursor(ctx, state, timeSec);
+  if (state.phase === 'playing' && state.distraction && state.hazard.stage !== 'telegraph') {
+    ctx.save();
+    ctx.translate(WORLD_W / 2, 134);
+    ctx.fillStyle = '#1d9a8f';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(-132, -16, 264, 32, 16);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 13px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const secLeft = state.distraction.remaining.toFixed(1);
+    ctx.fillText(`🧖 DISTRACTED ${secLeft}s — CAN'T SEE CUTS!`, 0, 0);
+    ctx.restore();
+  }
 
   // Urgent red danger vignette when anger is high or flashing
   const vignetteStrength = Math.max(
@@ -771,8 +974,6 @@ export function renderMainCanvas(
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, WORLD_W, WORLD_H);
   }
-
-  ctx.restore();
 }
 
 /**

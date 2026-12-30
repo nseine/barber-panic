@@ -275,6 +275,48 @@ class SoundEngine {
     osc.stop(now + 0.6);
   }
 
+  playDistraction(type: 'hotTowel' | 'powderCloud' | 'magazine'): void {
+    if (this.muted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (type === 'powderCloud') {
+      // Soft comedic POOF noise puff
+      const len = Math.floor(this.ctx.sampleRate * 0.22);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.35));
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1100, now);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.24, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.ctx.destination);
+      src.start(now);
+      return;
+    }
+
+    // Spa chime / comedic paper flip arpeggio
+    const freqs = type === 'hotTowel' ? [440, 554.37, 659.25] : [360, 520];
+    freqs.forEach((f, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type === 'hotTowel' ? 'sine' : 'triangle';
+      const t = now + idx * 0.065;
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(0.13, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.26);
+    });
+  }
+
   playReveal(passed: boolean): void {
     this.stopClipperHum();
     if (this.muted || !this.ctx) return;

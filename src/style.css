@@ -343,6 +343,83 @@ body {
   color: var(--red);
 }
 
+/* ---------- PRECISION & COMEDY CONTROL STRIP ---------- */
+.control-strip {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 84px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  z-index: 13;
+}
+
+.ctrl-pill {
+  border: 2.5px solid var(--ink);
+  border-radius: 12px;
+  background: rgba(255, 250, 240, 0.95);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 800;
+  padding: 6px 8px;
+  cursor: pointer;
+  box-shadow: 0 3px 0 var(--ink);
+  white-space: nowrap;
+  transition: transform 0.08s ease, background 0.12s ease;
+}
+
+.ctrl-pill:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--ink);
+}
+
+.ctrl-pill.active {
+  background: #8be9fd;
+}
+
+.stall-pill {
+  background: #2ec4b6;
+  color: #ffffff;
+}
+
+.stall-pill.disabled {
+  background: #c5bfcf;
+  color: #5b5268;
+  opacity: 0.72;
+}
+
+.size-group {
+  display: inline-flex;
+  background: rgba(255, 250, 240, 0.95);
+  border: 2.5px solid var(--ink);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 3px 0 var(--ink);
+}
+
+.size-btn {
+  border: 0;
+  border-right: 2px solid var(--ink);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 800;
+  padding: 6px 9px;
+  cursor: pointer;
+}
+
+.size-btn:last-child {
+  border-right: 0;
+}
+
+.size-btn.active {
+  background: var(--gold);
+}
+
 /* ---------- BOTTOM TOOL DOCK ---------- */
 .tool-dock {
   position: absolute;

@@ -155,6 +155,16 @@ export const HAIRCUTS: HaircutSpec[] = [
       return 0.2;
     },
   },
+  {
+    id: 'bald',
+    name: 'THE SHINY CUE-BALL',
+    shortName: 'FULL BALD',
+    promptQuote: '"Shave it ALL off! I want that aerodynamic mirror shine!"',
+    tipText: 'Use the Razor (try Size L!) to shave EVERY strand down to glossy bald!',
+    baseTimeSec: 25,
+    basePassScore: 70,
+    targetForStrand: () => 0.0,
+  },
 ];
 
 export function getHaircutById(id: string): HaircutSpec {

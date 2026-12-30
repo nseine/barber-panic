@@ -31,12 +31,16 @@ import {
   handlePointerMove,
   handlePointerUp,
   nextCustomer,
+  selectBrushSize,
   selectTool,
   startCustomerCutting,
   stepGame,
+  toggleBladeDir,
+  toggleZoom,
+  triggerDistraction,
 } from './game/engine';
-import { GameEvents, GamePhase, ToolId, Vec2, WORLD_H, WORLD_W } from './game/types';
-import { renderMainCanvas, renderPortraitToCanvas } from './render/canvas';
+import { BrushSize, GameEvents, GamePhase, HEAD_CX, HEAD_CY, ToolId, Vec2, WORLD_H, WORLD_W } from './game/types';
+import { renderHudOverlays, renderMainCanvas, renderPortraitToCanvas } from './render/canvas';
 
 const BEST_TIPS_KEY = 'barber-panic-best-tips-v1';
 
@@ -113,13 +117,23 @@ const restartBtn = document.getElementById('restart-btn') as HTMLButtonElement;
 
 const toolButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.tool-btn'));
 const doneBtn = document.getElementById('done-btn') as HTMLButtonElement;
+const controlStripEl = document.getElementById('control-strip')!;
+const dirBtn = document.getElementById('dir-btn') as HTMLButtonElement;
+const sizeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.size-btn'));
+const zoomBtn = document.getElementById('zoom-btn') as HTMLButtonElement;
+const stallBtn = document.getElementById('stall-btn') as HTMLButtonElement;
 
 const state = createInitialState(loadBestTips());
 let lastSyncedPhase: GamePhase | null = null;
 let renderScale = 1;
 let renderOffsetX = 0;
 let renderOffsetY = 0;
+let currentZoom = 1;
+let wasDistracted = false;
 let activePointerId: number | null = null;
+
+const ZOOM_PIVOT_X = HEAD_CX;
+const ZOOM_PIVOT_Y = HEAD_CY - 8;
 
 function resizeCanvas(): void {
   const rect = canvas.getBoundingClientRect();
@@ -138,11 +152,13 @@ function clientToWorld(clientX: number, clientY: number, pointerType?: string): 
   const rect = canvas.getBoundingClientRect();
   const cx = clientX - rect.left;
   const cy = clientY - rect.top;
-  // Offset touch upward slightly so the player's thumb doesn't hide the cutting edge near ears/bangs
-  const touchLiftWorld = pointerType === 'touch' ? 26 : 0;
+  // Convert viewport coords -> unzoomed world coords -> invert active head zoom!
+  const unzoomedX = (cx - renderOffsetX) / renderScale;
+  const unzoomedY = (cy - renderOffsetY) / renderScale;
+  const touchLiftWorld = pointerType === 'touch' ? 24 / currentZoom : 0;
   return {
-    x: (cx - renderOffsetX) / renderScale,
-    y: (cy - renderOffsetY) / renderScale - touchLiftWorld,
+    x: ZOOM_PIVOT_X + (unzoomedX - ZOOM_PIVOT_X) / currentZoom,
+    y: ZOOM_PIVOT_Y + (unzoomedY - ZOOM_PIVOT_Y) / currentZoom - touchLiftWorld,
   };
 }
 
@@ -167,6 +183,17 @@ function syncToolButtons(): void {
   for (const btn of toolButtons) {
     btn.classList.toggle('active', btn.dataset.tool === state.activeTool);
   }
+  dirBtn.textContent = state.bladeDir === 'nw' ? '↖ NW' : '↗ NE';
+  for (const btn of sizeButtons) {
+    btn.classList.toggle('active', btn.dataset.size === state.brushSize);
+  }
+  zoomBtn.textContent = state.zoomed ? '🔍 1.6x' : '🔍 1x';
+  zoomBtn.classList.toggle('active', state.zoomed);
+
+  stallBtn.textContent = state.distraction
+    ? `🧖 ${state.distraction.remaining.toFixed(0)}s`
+    : `🧖 STALL (${state.stallsRemaining})`;
+  stallBtn.classList.toggle('disabled', state.stallsRemaining <= 0 && !state.distraction);
 }
 
 function syncHud(): void {
@@ -227,6 +254,12 @@ function populateReveal(): void {
   );
 
   const chips: string[] = [];
+  if (state.baldRatio >= 0.88) {
+    chips.push(`<span class="breakdown-chip good">✨ SHINY CUE-BALL!</span>`);
+    if (state.haircut.id !== 'bald' && !ev.passed) {
+      resultQuote.textContent = '"WAIT... DID YOU JUST SHAVE ME COMPLETELY BALD?!"';
+    }
+  }
   if (ev.passed) {
     chips.push(`<span class="breakdown-chip good">💵 +$${ev.tipEarned} Tip</span>`);
     if (ev.speedBonus > 0) {
@@ -272,6 +305,8 @@ function syncPhaseScreens(): void {
   const showHud = state.phase === 'playing' || state.phase === 'walkout';
   hudEl.classList.toggle('hidden', !showHud);
   toolDockEl.classList.toggle('hidden', state.phase !== 'playing');
+  controlStripEl.classList.toggle('hidden', state.phase !== 'playing');
+  if (state.phase === 'playing') syncToolButtons();
 
   if (state.phase !== 'playing') {
     sfx.stopClipperHum();
@@ -298,6 +333,7 @@ function playEventsAudio(ev: GameEvents): void {
   if (ev.hazardTelegraph === 'sneeze') sfx.playSneezeInhale();
   else if (ev.hazardTelegraph) sfx.playHazardWarn();
   if (ev.hazardTriggered === 'sneeze') sfx.playSneezeBurst();
+  if (ev.distractionTriggered) sfx.playDistraction(ev.distractionTriggered);
   if (ev.urgentTick) sfx.playUrgentTick();
   if (ev.walkoutTriggered) sfx.playWalkout();
   if (ev.revealPassed !== null) sfx.playReveal(ev.revealPassed);
@@ -347,6 +383,33 @@ for (const btn of toolButtons) {
     if (tool !== 'clippers') sfx.stopClipperHum();
   });
 }
+
+dirBtn.addEventListener('click', () => {
+  sfx.unlock();
+  toggleBladeDir(state);
+  syncToolButtons();
+});
+
+for (const btn of sizeButtons) {
+  btn.addEventListener('click', () => {
+    sfx.unlock();
+    selectBrushSize(state, btn.dataset.size as BrushSize);
+    syncToolButtons();
+  });
+}
+
+zoomBtn.addEventListener('click', () => {
+  sfx.unlock();
+  toggleZoom(state);
+  syncToolButtons();
+});
+
+stallBtn.addEventListener('click', () => {
+  sfx.unlock();
+  const ev = triggerDistraction(state);
+  playEventsAudio(ev);
+  syncToolButtons();
+});
 
 doneBtn.addEventListener('click', () => {
   sfx.unlock();
@@ -419,9 +482,18 @@ function frame(now: number): void {
   const ev = stepGame(state, dt);
   playEventsAudio(ev);
   syncPhaseScreens();
+  const isDistracted = Boolean(state.distraction);
   if (state.phase === 'playing' || state.phase === 'walkout') {
     syncHud();
+    if (state.phase === 'playing' && (isDistracted || wasDistracted)) {
+      syncToolButtons();
+    }
   }
+  wasDistracted = isDistracted;
+
+  // Smooth zoom easing centered on the customer's head
+  const targetZoom = state.phase === 'playing' && state.zoomed ? 1.58 : 1.0;
+  currentZoom += (targetZoom - currentZoom) * Math.min(1, dt * 12);
 
   // Render full-DPI scaled world canvas
   const dpr = canvas.width / Math.max(1, canvas.getBoundingClientRect().width);
@@ -432,7 +504,15 @@ function frame(now: number): void {
   ctx.fillRect(0, 0, canvas.width / dpr, canvas.height / dpr);
   ctx.translate(renderOffsetX, renderOffsetY);
   ctx.scale(renderScale, renderScale);
-  renderMainCanvas(ctx, state, now / 1000);
+  ctx.save();
+  if (Math.abs(currentZoom - 1) > 0.002) {
+    ctx.translate(ZOOM_PIVOT_X, ZOOM_PIVOT_Y);
+    ctx.scale(currentZoom, currentZoom);
+    ctx.translate(-ZOOM_PIVOT_X, -ZOOM_PIVOT_Y);
+  }
+  renderMainCanvas(ctx, state, now / 1000, true);
+  ctx.restore();
+  renderHudOverlays(ctx, state, now / 1000);
   ctx.restore();
 
   requestAnimationFrame(frame);
