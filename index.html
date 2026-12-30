@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#1a1423" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>BARBER PANIC!</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bangers&family=Fredoka:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <div class="phone-stage">
+        <!-- Main Interactive Game Canvas -->
+        <canvas id="game-canvas" aria-label="Barber Panic Game"></canvas>
+
+        <!-- Top HUD (visible during playing) -->
+        <header id="hud" class="hud hidden">
+          <button
+            id="ref-peek-btn"
+            class="ref-polaroid-mini"
+            type="button"
+            aria-label="Inspect reference haircut"
+          >
+            <canvas id="ref-mini-canvas" width="136" height="156"></canvas>
+            <span id="ref-mini-name" class="ref-mini-name">MOHAWK</span>
+            <span class="ref-peek-hint">TAP</span>
+          </button>
+
+          <div class="hud-center">
+            <div class="hud-top-row">
+              <div id="timer-pill" class="timer-pill">
+                <span class="timer-icon">⏱</span>
+                <span id="timer-value">0:28</span>
+              </div>
+              <div id="strikes-row" class="strikes-row" aria-label="Walkout strikes">
+                <span class="strike-dot"></span>
+                <span class="strike-dot"></span>
+                <span class="strike-dot"></span>
+              </div>
+            </div>
+
+            <div class="anger-block">
+              <div class="anger-label-row">
+                <span class="anger-title">ANGER</span>
+                <span id="anger-pct" class="anger-pct">0%</span>
+              </div>
+              <div class="anger-track">
+                <div id="anger-fill" class="anger-fill" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <div class="hud-sub-row">
+              <span id="customer-badge" class="sub-chip">#1 • $0</span>
+              <button id="mute-btn" class="mute-btn" type="button" aria-label="Toggle sound">🔊</button>
+            </div>
+          </div>
+        </header>
+
+        <!-- Reference Peek Overlay (tap polaroid to enlarge while timer keeps running!) -->
+        <div id="ref-zoom-overlay" class="ref-zoom-overlay hidden">
+          <div class="ref-zoom-card">
+            <div class="ref-zoom-tape">REFERENCE CUT</div>
+            <canvas id="ref-zoom-canvas" width="260" height="280"></canvas>
+            <div id="ref-zoom-title" class="ref-zoom-title">THE MOHAWK</div>
+            <div id="ref-zoom-tip" class="ref-zoom-tip">Shave sides tight, leave tall center!</div>
+            <div class="ref-zoom-warn">⏱ Clock is still ticking! Tap anywhere to close</div>
+          </div>
+        </div>
+
+        <!-- Bottom Tool Dock (visible during playing) -->
+        <footer id="tool-dock" class="tool-dock hidden">
+          <button class="tool-btn active" data-tool="clippers" type="button">
+            <span class="tool-emoji">🪒</span>
+            <span class="tool-name">CLIPPERS</span>
+            <span class="tool-sub">FAST BUZZ</span>
+          </button>
+          <button class="tool-btn" data-tool="scissors" type="button">
+            <span class="tool-emoji">✂️</span>
+            <span class="tool-name">SCISSORS</span>
+            <span class="tool-sub">PRECISION</span>
+          </button>
+          <button class="tool-btn" data-tool="razor" type="button">
+            <span class="tool-emoji">🔪</span>
+            <span class="tool-name">RAZOR</span>
+            <span class="tool-sub">SKIN SHARP</span>
+          </button>
+          <button id="done-btn" class="done-btn" type="button">
+            <span class="done-check">✓</span>
+            <span class="done-label">DONE</span>
+          </button>
+        </footer>
+
+        <!-- Title Screen Overlay -->
+        <section id="title-screen" class="overlay-screen">
+          <div class="barber-pole-strip"></div>
+          <div class="title-card">
+            <div class="title-badge">MOBILE ARCADE BARBER</div>
+            <h1 class="game-title">BARBER<br />PANIC!</h1>
+            <p class="title-tagline">
+              Match the reference cut before the clock runs out.<br />
+              <strong>Over-cut, nick an ear, or miss a sneeze</strong> and they'll storm out!
+            </p>
+            <div class="title-rules">
+              <span>🪒 Clippers = Fast buzz</span>
+              <span>✂️ Scissors = Exact trim</span>
+              <span>🔪 Razor = Bare skin (risky!)</span>
+              <span>🤧 Lift finger on sneezes!</span>
+            </div>
+            <button id="start-btn" class="primary-cta" type="button">OPEN SHOP</button>
+            <div id="best-score-line" class="best-score-line hidden"></div>
+          </div>
+          <div class="barber-pole-strip"></div>
+        </section>
+
+        <!-- Customer Intro Polaroid Overlay -->
+        <section id="intro-screen" class="overlay-screen hidden">
+          <div class="intro-polaroid">
+            <div id="intro-customer-tag" class="intro-tag">CUSTOMER #1</div>
+            <canvas id="intro-ref-canvas" width="260" height="270"></canvas>
+            <h2 id="intro-cut-name" class="intro-cut-name">THE CLEAN BUZZ</h2>
+            <p id="intro-cut-desc" class="intro-cut-desc">"Just take it all down nice and even!"</p>
+            <div class="intro-meta">
+              <span id="intro-time-chip" class="meta-pill">⏱ 28s</span>
+              <span id="intro-pass-chip" class="meta-pill">🎯 65%+</span>
+            </div>
+            <button id="intro-go-btn" class="primary-cta small-cta" type="button">START CUTTING!</button>
+          </div>
+        </section>
+
+        <!-- Mirror Reveal / Walkout Result Overlay -->
+        <section id="result-screen" class="overlay-screen hidden">
+          <div class="result-card">
+            <div id="result-banner" class="result-banner">SHARP CUT!</div>
+            <div class="compare-row">
+              <div class="compare-box">
+                <span class="compare-label">WANTED</span>
+                <canvas id="result-ref-canvas" width="160" height="176"></canvas>
+              </div>
+              <div class="compare-box">
+                <span class="compare-label">YOUR CUT</span>
+                <canvas id="result-actual-canvas" width="160" height="176"></canvas>
+              </div>
+            </div>
+            <div id="result-score-big" class="result-score-big">88% MATCH</div>
+            <div id="result-stars" class="result-stars">★★☆</div>
+            <p id="result-quote" class="result-quote">"Hey, not bad at all!"</p>
+            <div id="result-breakdown" class="result-breakdown"></div>
+            <button id="next-btn" class="primary-cta small-cta" type="button">NEXT CUSTOMER</button>
+          </div>
+        </section>
+
+        <!-- Shift Over Overlay -->
+        <section id="gameover-screen" class="overlay-screen hidden">
+          <div class="result-card gameover-card">
+            <div class="result-banner fail">YOU'RE FIRED!</div>
+            <p class="gameover-sub">3 angry customers stormed out of your shop!</p>
+            <div class="stats-grid">
+              <div class="stat-tile">
+                <span class="stat-val" id="go-served">0</span>
+                <span class="stat-lbl">SERVED</span>
+              </div>
+              <div class="stat-tile">
+                <span class="stat-val" id="go-tips">$0</span>
+                <span class="stat-lbl">TIPS</span>
+              </div>
+              <div class="stat-tile">
+                <span class="stat-val" id="go-avg">0%</span>
+                <span class="stat-lbl">AVG MATCH</span>
+              </div>
+              <div class="stat-tile">
+                <span class="stat-val" id="go-best">$0</span>
+                <span class="stat-lbl">BEST SHIFT</span>
+              </div>
+            </div>
+            <button id="restart-btn" class="primary-cta" type="button">TRY NEW SHIFT</button>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

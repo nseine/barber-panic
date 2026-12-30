@@ -1,0 +1,416 @@
+import './style.css';
+import { sfx } from './audio/sfx';
+import {
+  beginShift,
+  createInitialState,
+  finishCustomerEarly,
+  handlePointerDown,
+  handlePointerMove,
+  handlePointerUp,
+  nextCustomer,
+  selectTool,
+  startCustomerCutting,
+  stepGame,
+} from './game/engine';
+import { GameEvents, GamePhase, ToolId, Vec2, WORLD_H, WORLD_W } from './game/types';
+import { renderMainCanvas, renderPortraitToCanvas } from './render/canvas';
+
+const BEST_TIPS_KEY = 'barber-panic-best-tips-v1';
+
+function loadBestTips(): number {
+  try {
+    const v = localStorage.getItem(BEST_TIPS_KEY);
+    return v ? Math.max(0, parseInt(v, 10) || 0) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveBestTips(tips: number): void {
+  try {
+    localStorage.setItem(BEST_TIPS_KEY, String(tips));
+  } catch {
+    // Ignore restricted storage in sandboxed iframes
+  }
+}
+
+const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+const ctx = canvas.getContext('2d')!;
+
+// HUD elements
+const hudEl = document.getElementById('hud')!;
+const toolDockEl = document.getElementById('tool-dock')!;
+const refPeekBtn = document.getElementById('ref-peek-btn') as HTMLButtonElement;
+const refMiniCanvas = document.getElementById('ref-mini-canvas') as HTMLCanvasElement;
+const refMiniName = document.getElementById('ref-mini-name')!;
+const timerPill = document.getElementById('timer-pill')!;
+const timerValue = document.getElementById('timer-value')!;
+const strikesRow = document.getElementById('strikes-row')!;
+const angerPct = document.getElementById('anger-pct')!;
+const angerFill = document.getElementById('anger-fill')!;
+const customerBadge = document.getElementById('customer-badge')!;
+const muteBtn = document.getElementById('mute-btn') as HTMLButtonElement;
+
+// Reference zoom overlay
+const refZoomOverlay = document.getElementById('ref-zoom-overlay')!;
+const refZoomCanvas = document.getElementById('ref-zoom-canvas') as HTMLCanvasElement;
+const refZoomTitle = document.getElementById('ref-zoom-title')!;
+const refZoomTip = document.getElementById('ref-zoom-tip')!;
+
+// Overlays
+const titleScreen = document.getElementById('title-screen')!;
+const startBtn = document.getElementById('start-btn') as HTMLButtonElement;
+const bestScoreLine = document.getElementById('best-score-line')!;
+
+const introScreen = document.getElementById('intro-screen')!;
+const introCustomerTag = document.getElementById('intro-customer-tag')!;
+const introRefCanvas = document.getElementById('intro-ref-canvas') as HTMLCanvasElement;
+const introCutName = document.getElementById('intro-cut-name')!;
+const introCutDesc = document.getElementById('intro-cut-desc')!;
+const introTimeChip = document.getElementById('intro-time-chip')!;
+const introPassChip = document.getElementById('intro-pass-chip')!;
+const introGoBtn = document.getElementById('intro-go-btn') as HTMLButtonElement;
+
+const resultScreen = document.getElementById('result-screen')!;
+const resultBanner = document.getElementById('result-banner')!;
+const resultRefCanvas = document.getElementById('result-ref-canvas') as HTMLCanvasElement;
+const resultActualCanvas = document.getElementById('result-actual-canvas') as HTMLCanvasElement;
+const resultScoreBig = document.getElementById('result-score-big')!;
+const resultStars = document.getElementById('result-stars')!;
+const resultQuote = document.getElementById('result-quote')!;
+const resultBreakdown = document.getElementById('result-breakdown')!;
+const nextBtn = document.getElementById('next-btn') as HTMLButtonElement;
+
+const gameoverScreen = document.getElementById('gameover-screen')!;
+const goServed = document.getElementById('go-served')!;
+const goTips = document.getElementById('go-tips')!;
+const goAvg = document.getElementById('go-avg')!;
+const goBest = document.getElementById('go-best')!;
+const restartBtn = document.getElementById('restart-btn') as HTMLButtonElement;
+
+const toolButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.tool-btn'));
+const doneBtn = document.getElementById('done-btn') as HTMLButtonElement;
+
+const state = createInitialState(loadBestTips());
+let lastSyncedPhase: GamePhase | null = null;
+let renderScale = 1;
+let renderOffsetX = 0;
+let renderOffsetY = 0;
+let activePointerId: number | null = null;
+
+function resizeCanvas(): void {
+  const rect = canvas.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  canvas.width = Math.max(1, Math.round(rect.width * dpr));
+  canvas.height = Math.max(1, Math.round(rect.height * dpr));
+
+  const scaleX = rect.width / WORLD_W;
+  const scaleY = rect.height / WORLD_H;
+  renderScale = Math.min(scaleX, scaleY);
+  renderOffsetX = (rect.width - WORLD_W * renderScale) * 0.5;
+  renderOffsetY = (rect.height - WORLD_H * renderScale) * 0.5;
+}
+
+function clientToWorld(clientX: number, clientY: number): Vec2 {
+  const rect = canvas.getBoundingClientRect();
+  const cx = clientX - rect.left;
+  const cy = clientY - rect.top;
+  return {
+    x: (cx - renderOffsetX) / renderScale,
+    y: (cy - renderOffsetY) / renderScale,
+  };
+}
+
+function formatTimer(sec: number): string {
+  const whole = Math.ceil(sec);
+  const mins = Math.floor(whole / 60);
+  const rem = whole % 60;
+  return `${mins}:${rem < 10 ? '0' : ''}${rem}`;
+}
+
+function syncBestScore(): void {
+  if (state.bestShiftTips > 0) {
+    saveBestTips(state.bestShiftTips);
+    bestScoreLine.textContent = `🏆 Best Shift Tips: $${state.bestShiftTips}`;
+    bestScoreLine.classList.remove('hidden');
+  } else {
+    bestScoreLine.classList.add('hidden');
+  }
+}
+
+function syncToolButtons(): void {
+  for (const btn of toolButtons) {
+    btn.classList.toggle('active', btn.dataset.tool === state.activeTool);
+  }
+}
+
+function syncHud(): void {
+  timerValue.textContent = formatTimer(state.timeRemaining);
+  timerPill.classList.toggle('warn', state.timeRemaining <= 10 && state.timeRemaining > 5);
+  timerPill.classList.toggle('danger', state.timeRemaining <= 5);
+
+  const angerRounded = Math.round(state.anger);
+  angerPct.textContent = `${angerRounded}%`;
+  angerFill.style.width = `${angerRounded}%`;
+
+  const vipStar = state.customer.isVip ? ' ★VIP' : '';
+  customerBadge.textContent = `#${state.customerIndex} ${state.customer.name}${vipStar} • $${state.totalTips}`;
+
+  const dots = strikesRow.querySelectorAll('.strike-dot');
+  dots.forEach((dot, idx) => {
+    dot.classList.toggle('used', idx < state.strikes);
+  });
+}
+
+function populateIntro(): void {
+  const vipLabel = state.customer.isVip ? ' • ★ VIP PERFECTIONIST' : '';
+  introCustomerTag.textContent = `CUSTOMER #${state.customerIndex} • ${state.customer.name.toUpperCase()}${vipLabel}`;
+  introCutName.textContent = state.haircut.name;
+  introCutDesc.textContent = state.haircut.promptQuote;
+  introTimeChip.textContent = `⏱ ${state.timeLimit}s`;
+  introPassChip.textContent = `🎯 ${state.passThreshold}%+`;
+
+  renderPortraitToCanvas(introRefCanvas, state.customer, state.strands, true);
+  renderPortraitToCanvas(refMiniCanvas, state.customer, state.strands, true);
+  renderPortraitToCanvas(refZoomCanvas, state.customer, state.strands, true);
+  refMiniName.textContent = state.haircut.shortName;
+  refZoomTitle.textContent = state.haircut.name;
+  refZoomTip.textContent = state.haircut.tipText;
+}
+
+function populateReveal(): void {
+  const ev = state.lastEvaluation;
+  if (!ev) return;
+
+  resultBanner.textContent = ev.banner;
+  resultBanner.classList.toggle('fail', !ev.passed);
+  resultScoreBig.textContent =
+    ev.walkoutReason === 'anger' || ev.walkoutReason === 'timeAndAnger'
+      ? `ANGER 100% — WALKOUT!`
+      : `${ev.matchScore}% MATCH`;
+  resultStars.textContent = '★'.repeat(ev.stars) + '☆'.repeat(3 - ev.stars);
+  resultQuote.textContent = ev.quote;
+
+  renderPortraitToCanvas(resultRefCanvas, state.customer, state.strands, true);
+  renderPortraitToCanvas(
+    resultActualCanvas,
+    state.customer,
+    state.strands,
+    false,
+    ev.passed ? 10 : 95,
+    state.nickMarks
+  );
+
+  const chips: string[] = [];
+  if (ev.passed) {
+    chips.push(`<span class="breakdown-chip good">💵 +$${ev.tipEarned} Tip</span>`);
+    if (ev.speedBonus > 0) {
+      chips.push(`<span class="breakdown-chip good">⚡ +$${ev.speedBonus} Speed</span>`);
+    }
+  } else {
+    chips.push(`<span class="breakdown-chip bad">❌ Strike ${state.strikes}/${state.maxStrikes}</span>`);
+  }
+  if (ev.overcutPenalty > 4) {
+    chips.push(`<span class="breakdown-chip bad">✂️ Over-cut -${ev.overcutPenalty}%</span>`);
+  }
+  if (ev.excessPenalty > 6) {
+    chips.push(`<span class="breakdown-chip">📏 Missed hair -${ev.excessPenalty}%</span>`);
+  }
+  if (state.nicksCount > 0) {
+    chips.push(`<span class="breakdown-chip bad">🩹 ${state.nicksCount} Nick${state.nicksCount > 1 ? 's' : ''}</span>`);
+  }
+  resultBreakdown.innerHTML = chips.join('');
+
+  nextBtn.textContent = state.strikes >= state.maxStrikes ? 'SEE SHIFT REPORT' : 'NEXT CUSTOMER';
+  syncBestScore();
+}
+
+function populateGameOver(): void {
+  const avg = state.servedCount > 0 ? Math.round(state.scoreSum / state.servedCount) : 0;
+  goServed.textContent = String(state.servedCount);
+  goTips.textContent = `$${state.totalTips}`;
+  goAvg.textContent = `${avg}%`;
+  goBest.textContent = `$${state.bestShiftTips}`;
+  syncBestScore();
+}
+
+function syncPhaseScreens(): void {
+  if (lastSyncedPhase === state.phase) return;
+  lastSyncedPhase = state.phase;
+
+  refZoomOverlay.classList.add('hidden');
+  titleScreen.classList.toggle('hidden', state.phase !== 'title');
+  introScreen.classList.toggle('hidden', state.phase !== 'intro');
+  resultScreen.classList.toggle('hidden', state.phase !== 'reveal');
+  gameoverScreen.classList.toggle('hidden', state.phase !== 'gameover');
+
+  const showHud = state.phase === 'playing' || state.phase === 'walkout';
+  hudEl.classList.toggle('hidden', !showHud);
+  toolDockEl.classList.toggle('hidden', state.phase !== 'playing');
+
+  if (state.phase !== 'playing') {
+    sfx.stopClipperHum();
+    activePointerId = null;
+  }
+
+  if (state.phase === 'title') syncBestScore();
+  if (state.phase === 'intro') populateIntro();
+  if (state.phase === 'reveal') populateReveal();
+  if (state.phase === 'gameover') populateGameOver();
+}
+
+function playEventsAudio(ev: GameEvents): void {
+  if (ev.cutSnips > 0) {
+    if (state.activeTool === 'scissors') sfx.playSnip();
+    else if (state.activeTool === 'razor') sfx.playRazorScrape();
+    else sfx.modulateClipper(true);
+  } else if (state.activeTool === 'clippers' && state.pointerDown) {
+    sfx.modulateClipper(false);
+  }
+
+  if (ev.overcutTriggered) sfx.playOvercut();
+  if (ev.nickZone) sfx.playNick();
+  if (ev.hazardTelegraph === 'sneeze') sfx.playSneezeInhale();
+  else if (ev.hazardTelegraph) sfx.playHazardWarn();
+  if (ev.hazardTriggered === 'sneeze') sfx.playSneezeBurst();
+  if (ev.urgentTick) sfx.playUrgentTick();
+  if (ev.walkoutTriggered) sfx.playWalkout();
+  if (ev.revealPassed !== null) sfx.playReveal(ev.revealPassed);
+}
+
+// ---------- UI LISTENERS ----------
+startBtn.addEventListener('click', () => {
+  sfx.unlock();
+  beginShift(state);
+  syncToolButtons();
+  syncPhaseScreens();
+});
+
+introGoBtn.addEventListener('click', () => {
+  sfx.unlock();
+  startCustomerCutting(state);
+  syncPhaseScreens();
+});
+
+introScreen.addEventListener('click', (e) => {
+  if (e.target === introScreen) {
+    sfx.unlock();
+    startCustomerCutting(state);
+    syncPhaseScreens();
+  }
+});
+
+nextBtn.addEventListener('click', () => {
+  sfx.unlock();
+  nextCustomer(state);
+  syncPhaseScreens();
+});
+
+restartBtn.addEventListener('click', () => {
+  sfx.unlock();
+  beginShift(state);
+  syncToolButtons();
+  syncPhaseScreens();
+});
+
+for (const btn of toolButtons) {
+  btn.addEventListener('click', () => {
+    sfx.unlock();
+    const tool = btn.dataset.tool as ToolId;
+    selectTool(state, tool);
+    syncToolButtons();
+    if (tool !== 'clippers') sfx.stopClipperHum();
+  });
+}
+
+doneBtn.addEventListener('click', () => {
+  sfx.unlock();
+  const ev = finishCustomerEarly(state);
+  playEventsAudio(ev);
+  syncPhaseScreens();
+});
+
+refPeekBtn.addEventListener('click', () => {
+  sfx.unlock();
+  refZoomOverlay.classList.remove('hidden');
+});
+
+refZoomOverlay.addEventListener('click', () => {
+  refZoomOverlay.classList.add('hidden');
+});
+
+muteBtn.addEventListener('click', () => {
+  sfx.unlock();
+  const muted = sfx.toggleMute();
+  muteBtn.textContent = muted ? '🔇' : '🔊';
+});
+
+// ---------- CANVAS POINTER INPUT ----------
+canvas.addEventListener('pointerdown', (e) => {
+  if (state.phase !== 'playing') return;
+  if (activePointerId !== null) return;
+  e.preventDefault();
+  sfx.unlock();
+  activePointerId = e.pointerId;
+  canvas.setPointerCapture(e.pointerId);
+
+  if (state.activeTool === 'clippers') {
+    sfx.startClipperHum();
+  }
+
+  const ev = handlePointerDown(state, clientToWorld(e.clientX, e.clientY));
+  playEventsAudio(ev);
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (state.phase !== 'playing') return;
+  if (activePointerId !== null && e.pointerId !== activePointerId) return;
+  const ev = handlePointerMove(state, clientToWorld(e.clientX, e.clientY));
+  playEventsAudio(ev);
+});
+
+function releasePointer(e: PointerEvent): void {
+  if (activePointerId !== null && e.pointerId !== activePointerId) return;
+  activePointerId = null;
+  handlePointerUp(state);
+  sfx.stopClipperHum();
+}
+
+canvas.addEventListener('pointerup', releasePointer);
+canvas.addEventListener('pointercancel', releasePointer);
+
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+syncToolButtons();
+syncPhaseScreens();
+
+// ---------- MAIN ANIMATION LOOP ----------
+let prevTime = performance.now();
+
+function frame(now: number): void {
+  const dt = Math.min(0.05, (now - prevTime) / 1000);
+  prevTime = now;
+
+  const ev = stepGame(state, dt);
+  playEventsAudio(ev);
+  syncPhaseScreens();
+  if (state.phase === 'playing' || state.phase === 'walkout') {
+    syncHud();
+  }
+
+  // Render full-DPI scaled world canvas
+  const dpr = canvas.width / Math.max(1, canvas.getBoundingClientRect().width);
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // Fill full screen cleanly before applying logical world scale
+  ctx.fillStyle = '#234652';
+  ctx.fillRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+  ctx.translate(renderOffsetX, renderOffsetY);
+  ctx.scale(renderScale, renderScale);
+  renderMainCanvas(ctx, state, now / 1000);
+  ctx.restore();
+
+  requestAnimationFrame(frame);
+}
+
+requestAnimationFrame(frame);
