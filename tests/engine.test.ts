@@ -33,24 +33,57 @@ describe('barber panic game engine', () => {
     startCustomerCutting(state);
     selectTool(state, 'razor');
 
-    // Start outside the left ear (-80, 10, r=17) and swipe across it
-    handlePointerDown(state, { x: HEAD_CX - 110, y: HEAD_CY + 10 });
-    const ev1 = handlePointerMove(state, { x: HEAD_CX - 76, y: HEAD_CY + 10 });
+    // Clear nearby side hair first so ear is exposed, then swipe across outer left ear lobe (-86, 12)
+    for (const s of state.strands) {
+      if (s.layer === 'leftSide' || s.layer === 'back') s.length = 0;
+    }
+    handlePointerDown(state, { x: HEAD_CX - 112, y: HEAD_CY + 12 });
+    const ev1 = handlePointerMove(state, { x: HEAD_CX - 86, y: HEAD_CY + 12 });
     expect(ev1.nickZone).toBe('leftEar');
     const angerAfterFirstNick = state.anger;
     expect(angerAfterFirstNick).toBeGreaterThanOrEqual(20);
     expect(state.nickMarks.length).toBe(1);
 
     // Immediate next frame on the same ear should be protected by cooldown
-    const ev2 = handlePointerMove(state, { x: HEAD_CX - 80, y: HEAD_CY + 12 });
+    const ev2 = handlePointerMove(state, { x: HEAD_CX - 88, y: HEAD_CY + 14 });
     expect(ev2.nickZone).toBeNull();
     expect(state.anger).toBe(angerAfterFirstNick);
 
     // After 0.5s cooldown passes, another graze triggers again
     stepGame(state, 0.5);
-    const ev3 = handlePointerMove(state, { x: HEAD_CX - 82, y: HEAD_CY + 8 });
+    const ev3 = handlePointerMove(state, { x: HEAD_CX - 85, y: HEAD_CY + 10 });
     expect(ev3.nickZone).toBe('leftEar');
     expect(state.anger).toBeGreaterThan(angerAfterFirstNick);
+  });
+
+  it('does NOT nick the face when trimming overgrown bangs hanging over the forehead', () => {
+    const state = createInitialState(0);
+    beginShift(state);
+    startCustomerCutting(state);
+    selectTool(state, 'scissors');
+
+    // Swipe horizontally across bangs at forehead/brow level (y = -8, right where bangs hang)
+    handlePointerDown(state, { x: HEAD_CX - 55, y: HEAD_CY - 8 });
+    const ev = handlePointerMove(state, { x: HEAD_CX + 55, y: HEAD_CY - 8 });
+
+    expect(ev.cutSnips).toBeGreaterThan(0);
+    expect(ev.nickZone).toBeNull();
+    expect(state.nicksCount).toBe(0);
+  });
+
+  it('does NOT nick the ear when buzzing sideburn hair close to the side of the head', () => {
+    const state = createInitialState(0);
+    beginShift(state);
+    startCustomerCutting(state);
+    selectTool(state, 'clippers');
+
+    // Swipe vertically right down the left sideburn (x = -70, y = -20 -> +25) next to the ear
+    handlePointerDown(state, { x: HEAD_CX - 70, y: HEAD_CY - 20 });
+    const ev = handlePointerMove(state, { x: HEAD_CX - 70, y: HEAD_CY + 25 });
+
+    expect(ev.cutSnips).toBeGreaterThan(0);
+    expect(ev.nickZone).toBeNull();
+    expect(state.nicksCount).toBe(0);
   });
 
   it('triggers an instant angry walkout and increments strikes when anger hits 100', () => {
@@ -59,9 +92,12 @@ describe('barber panic game engine', () => {
     startCustomerCutting(state);
     selectTool(state, 'razor');
     state.anger = 85;
+    for (const s of state.strands) {
+      if (s.layer === 'rightSide' || s.layer === 'back') s.length = 0;
+    }
 
-    handlePointerDown(state, { x: HEAD_CX + 115, y: HEAD_CY + 10 });
-    const ev = handlePointerMove(state, { x: HEAD_CX + 76, y: HEAD_CY + 10 });
+    handlePointerDown(state, { x: HEAD_CX + 115, y: HEAD_CY + 12 });
+    const ev = handlePointerMove(state, { x: HEAD_CX + 86, y: HEAD_CY + 12 });
 
     expect(state.anger).toBe(100);
     expect(ev.walkoutTriggered).toBe(true);

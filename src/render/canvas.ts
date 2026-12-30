@@ -203,13 +203,13 @@ function drawCustomerHead(
     ctx.arc(ex - side * 2, ey + 1, 7.5, side > 0 ? -1.1 : Math.PI - 1.1, side > 0 ? 1.2 : Math.PI + 1.2);
     ctx.stroke();
 
-    // Subtle razor danger pulse ring on ears when razor is equipped
+    // Subtle razor danger pulse ring on outer ear lobe when razor is equipped
     if (opts.showDangerGlow && opts.activeTool === 'razor') {
-      ctx.strokeStyle = `rgba(255, 59, 77, ${0.22 + 0.15 * Math.sin(timeSec * 8)})`;
+      ctx.strokeStyle = `rgba(255, 59, 77, ${0.26 + 0.16 * Math.sin(timeSec * 8)})`;
       ctx.lineWidth = 2;
-      ctx.setLineDash([4, 4]);
+      ctx.setLineDash([3, 3]);
       ctx.beginPath();
-      ctx.arc(ex, ey, 21, 0, Math.PI * 2);
+      ctx.arc(side * 86, 12, 13, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
     }

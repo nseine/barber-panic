@@ -228,17 +228,16 @@ function setCallout(
 }
 
 function detectNickZone(local: Vec2): NickZoneId | null {
-  // Left ear: (-80, 10), r = 17
-  if ((local.x + 80) ** 2 + (local.y - 10) ** 2 <= 17 * 17) return 'leftEar';
-  // Right ear: (80, 10), r = 17
-  if ((local.x - 80) ** 2 + (local.y - 10) ** 2 <= 17 * 17) return 'rightEar';
-  // Face (below hairline so trimming bangs over upper forehead stays fair)
-  const fx = local.x / 52;
-  const fy = (local.y - 34) / 46;
+  // Outer protruding ear lobes only — clear of sideburn roots at x = ±70
+  if ((local.x + 86) ** 2 + (local.y - 12) ** 2 <= 12 * 12) return 'leftEar';
+  if ((local.x - 86) ** 2 + (local.y - 12) ** 2 <= 12 * 12) return 'rightEar';
+  // Lower face (eyes/nose/mouth below y = +10) — keeps forehead & bang-trimming completely safe
+  const fx = local.x / 42;
+  const fy = (local.y - 44) / 34;
   if (fx * fx + fy * fy <= 1) return 'face';
-  // Lower neck above barber cape
-  const nx = local.x / 32;
-  const ny = (local.y - 114) / 18;
+  // Lower neck right above the barber cape collar
+  const nx = local.x / 26;
+  const ny = (local.y - 118) / 13;
   if (nx * nx + ny * ny <= 1) return 'neck';
   return null;
 }
@@ -323,9 +322,18 @@ function applyStrokeAndHazards(
 
   if (state.phase !== 'playing') return;
 
-  // 2. Check sensitive skin / ear / face / neck nicks at midpoint & end
+  // 2. Check sensitive skin / ear / face / neck nicks.
+  //    Actively slicing hair shields the face/neck (and thick shaggy hair shields the ears),
+  //    while slipping onto an exposed ear lobe or bare face still triggers a real nick!
   const midLocal: Vec2 = { x: (p1Local.x + p2Local.x) / 2, y: (p1Local.y + p2Local.y) / 2 };
   const hitZone = detectNickZone(p2Local) ?? detectNickZone(midLocal);
+  if (
+    hitZone &&
+    cutRes.strandsCut > 0 &&
+    (hitZone === 'face' || hitZone === 'neck' || cutRes.strandsCut >= 3)
+  ) {
+    return;
+  }
   if (hitZone && state.nickCooldowns[hitZone] <= 0) {
     state.nickCooldowns[hitZone] = NICK_COOLDOWN_SEC;
     state.nicksCount++;

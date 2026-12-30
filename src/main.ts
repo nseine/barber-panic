@@ -134,13 +134,15 @@ function resizeCanvas(): void {
   renderOffsetY = (rect.height - WORLD_H * renderScale) * 0.5;
 }
 
-function clientToWorld(clientX: number, clientY: number): Vec2 {
+function clientToWorld(clientX: number, clientY: number, pointerType?: string): Vec2 {
   const rect = canvas.getBoundingClientRect();
   const cx = clientX - rect.left;
   const cy = clientY - rect.top;
+  // Offset touch upward slightly so the player's thumb doesn't hide the cutting edge near ears/bangs
+  const touchLiftWorld = pointerType === 'touch' ? 26 : 0;
   return {
     x: (cx - renderOffsetX) / renderScale,
-    y: (cy - renderOffsetY) / renderScale,
+    y: (cy - renderOffsetY) / renderScale - touchLiftWorld,
   };
 }
 
@@ -381,14 +383,14 @@ canvas.addEventListener('pointerdown', (e) => {
     sfx.startClipperHum();
   }
 
-  const ev = handlePointerDown(state, clientToWorld(e.clientX, e.clientY));
+  const ev = handlePointerDown(state, clientToWorld(e.clientX, e.clientY, e.pointerType));
   playEventsAudio(ev);
 });
 
 canvas.addEventListener('pointermove', (e) => {
   if (state.phase !== 'playing') return;
   if (activePointerId !== null && e.pointerId !== activePointerId) return;
-  const ev = handlePointerMove(state, clientToWorld(e.clientX, e.clientY));
+  const ev = handlePointerMove(state, clientToWorld(e.clientX, e.clientY, e.pointerType));
   playEventsAudio(ev);
 });
 
