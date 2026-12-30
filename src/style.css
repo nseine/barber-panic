@@ -391,44 +391,36 @@ body {
   opacity: 0.72;
 }
 
-.size-group {
-  display: inline-flex;
-  background: rgba(255, 250, 240, 0.95);
+.gesture-badge {
+  flex: 1;
   border: 2.5px solid var(--ink);
   border-radius: 12px;
-  overflow: hidden;
-  box-shadow: 0 3px 0 var(--ink);
-}
-
-.size-btn {
-  border: 0;
-  border-right: 2px solid var(--ink);
-  background: transparent;
+  background: rgba(255, 250, 240, 0.94);
   color: var(--ink);
-  font-family: var(--font-ui);
   font-size: 11px;
   font-weight: 800;
-  padding: 6px 9px;
-  cursor: pointer;
+  padding: 6px 8px;
+  text-align: center;
+  box-shadow: 0 3px 0 var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.size-btn:last-child {
-  border-right: 0;
-}
-
-.size-btn.active {
+.gesture-badge.adjusting {
   background: var(--gold);
+  transform: scale(1.03);
 }
 
 /* ---------- BOTTOM TOOL DOCK ---------- */
 .tool-dock {
   position: absolute;
-  left: 8px;
-  right: 8px;
+  left: 6px;
+  right: 6px;
   bottom: 10px;
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr 0.92fr;
-  gap: 7px;
+  grid-template-columns: 1fr 1fr 1fr 1fr 0.88fr;
+  gap: 5px;
   z-index: 12;
 }
 
@@ -461,6 +453,18 @@ body {
 .tool-btn[data-tool='razor'].active {
   background: #ff6b7d;
   color: #ffffff;
+}
+
+.tool-btn[data-tool='growSpray'].active {
+  background: #34d399;
+  color: #0b2e1f;
+}
+
+.tool-svg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
 }
 
 .tool-btn:active,

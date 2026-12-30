@@ -24,6 +24,7 @@ if (
   };
 }
 import {
+  applyTwoFingerGesture,
   beginShift,
   createInitialState,
   finishCustomerEarly,
@@ -31,15 +32,15 @@ import {
   handlePointerMove,
   handlePointerUp,
   nextCustomer,
-  selectBrushSize,
+  propFaintingHead,
   selectTool,
   startCustomerCutting,
   stepGame,
-  toggleBladeDir,
   toggleZoom,
   triggerDistraction,
+  worldToHeadLocal,
 } from './game/engine';
-import { BrushSize, GameEvents, GamePhase, HEAD_CX, HEAD_CY, ToolId, Vec2, WORLD_H, WORLD_W } from './game/types';
+import { GameEvents, GamePhase, HEAD_CX, HEAD_CY, ToolId, Vec2, WORLD_H, WORLD_W } from './game/types';
 import { renderHudOverlays, renderMainCanvas, renderPortraitToCanvas } from './render/canvas';
 
 const BEST_TIPS_KEY = 'barber-panic-best-tips-v1';
@@ -118,8 +119,7 @@ const restartBtn = document.getElementById('restart-btn') as HTMLButtonElement;
 const toolButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.tool-btn'));
 const doneBtn = document.getElementById('done-btn') as HTMLButtonElement;
 const controlStripEl = document.getElementById('control-strip')!;
-const dirBtn = document.getElementById('dir-btn') as HTMLButtonElement;
-const sizeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.size-btn'));
+const gestureBadge = document.getElementById('gesture-badge')!;
 const zoomBtn = document.getElementById('zoom-btn') as HTMLButtonElement;
 const stallBtn = document.getElementById('stall-btn') as HTMLButtonElement;
 
@@ -130,7 +130,17 @@ let renderOffsetX = 0;
 let renderOffsetY = 0;
 let currentZoom = 1;
 let wasDistracted = false;
-let activePointerId: number | null = null;
+
+// Multi-touch pointer tracking for:
+//  - 1 finger: cut / spray (or push/pull fainted head!)
+//  - 2 fingers on normal play: pinch = brush size, twist = blade angle!
+//  - 2 fingers when fainted: 1 finger props drooped head upright while other finger sprays Grow Spray!
+const activePointers = new Map<number, { clientX: number; clientY: number; pointerType: string }>();
+let cutPointerId: number | null = null;
+let propPointerId: number | null = null;
+let prevPinchDist: number | null = null;
+let prevTwistAngle: number | null = null;
+let gestureActive = false;
 
 const ZOOM_PIVOT_X = HEAD_CX;
 const ZOOM_PIVOT_Y = HEAD_CY - 8;
@@ -179,14 +189,19 @@ function syncBestScore(): void {
   }
 }
 
+function formatBladeDir(angleRad: number): string {
+  const deg = (angleRad * 180) / Math.PI; // -175 .. -5
+  if (deg < -112) return '↖ NW';
+  if (deg > -68) return '↗ NE';
+  return '↑ N';
+}
+
 function syncToolButtons(): void {
   for (const btn of toolButtons) {
     btn.classList.toggle('active', btn.dataset.tool === state.activeTool);
   }
-  dirBtn.textContent = state.bladeDir === 'nw' ? '↖ NW' : '↗ NE';
-  for (const btn of sizeButtons) {
-    btn.classList.toggle('active', btn.dataset.size === state.brushSize);
-  }
+  gestureBadge.textContent = `🤏 ${state.brushScale.toFixed(1)}x • ${formatBladeDir(state.bladeAngle)}`;
+  gestureBadge.classList.toggle('adjusting', gestureActive);
   zoomBtn.textContent = state.zoomed ? '🔍 1.6x' : '🔍 1x';
   zoomBtn.classList.toggle('active', state.zoomed);
 
@@ -310,7 +325,13 @@ function syncPhaseScreens(): void {
 
   if (state.phase !== 'playing') {
     sfx.stopClipperHum();
-    activePointerId = null;
+    activePointers.clear();
+    cutPointerId = null;
+    propPointerId = null;
+    state.headProppedByTouch = false;
+    prevPinchDist = null;
+    prevTwistAngle = null;
+    gestureActive = false;
   }
 
   if (state.phase === 'title') syncBestScore();
@@ -328,7 +349,12 @@ function playEventsAudio(ev: GameEvents): void {
     sfx.modulateClipper(false);
   }
 
+  if (ev.growSprayed > 0) sfx.playGrowSpray();
+  if (ev.razorSnagTriggered) sfx.playRazorSnag();
   if (ev.overcutTriggered) sfx.playOvercut();
+  if (ev.faintTriggered) sfx.playFaint();
+  if (ev.faintRecovered) sfx.playFaintRecover();
+  if (ev.timeBonusSec > 0) sfx.playTimeBonus();
   if (ev.nickZone) sfx.playNick();
   if (ev.hazardTelegraph === 'sneeze') sfx.playSneezeInhale();
   else if (ev.hazardTelegraph) sfx.playHazardWarn();
@@ -384,20 +410,6 @@ for (const btn of toolButtons) {
   });
 }
 
-dirBtn.addEventListener('click', () => {
-  sfx.unlock();
-  toggleBladeDir(state);
-  syncToolButtons();
-});
-
-for (const btn of sizeButtons) {
-  btn.addEventListener('click', () => {
-    sfx.unlock();
-    selectBrushSize(state, btn.dataset.size as BrushSize);
-    syncToolButtons();
-  });
-}
-
 zoomBtn.addEventListener('click', () => {
   sfx.unlock();
   toggleZoom(state);
@@ -409,6 +421,30 @@ stallBtn.addEventListener('click', () => {
   const ev = triggerDistraction(state);
   playEventsAudio(ev);
   syncToolButtons();
+});
+
+// Desktop convenience fallback: wheel = pinch size, Q/E = two-finger twist angle
+canvas.addEventListener(
+  'wheel',
+  (e) => {
+    if (state.phase !== 'playing') return;
+    e.preventDefault();
+    const ratio = e.deltaY < 0 ? 1.08 : 0.92;
+    applyTwoFingerGesture(state, ratio, 0);
+    syncToolButtons();
+  },
+  { passive: false }
+);
+
+window.addEventListener('keydown', (e) => {
+  if (state.phase !== 'playing') return;
+  if (e.key === 'q' || e.key === 'Q') {
+    applyTwoFingerGesture(state, 1, -0.22);
+    syncToolButtons();
+  } else if (e.key === 'e' || e.key === 'E') {
+    applyTwoFingerGesture(state, 1, 0.22);
+    syncToolButtons();
+  }
 });
 
 doneBtn.addEventListener('click', () => {
@@ -433,35 +469,133 @@ muteBtn.addEventListener('click', () => {
   muteBtn.textContent = muted ? '🔇' : '🔊';
 });
 
-// ---------- CANVAS POINTER INPUT ----------
+function isInFaintPropGrabZone(worldPos: Vec2): boolean {
+  if (!state.faint.active) return false;
+  const local = worldToHeadLocal(state, worldPos);
+  const grabY = state.faint.droopDir > 0 ? 74 : -70;
+  return Math.abs(local.x) <= 78 && Math.abs(local.y - grabY) <= 44;
+}
+
+function shortestAngleDiff(nextAngle: number, prevAngle: number): number {
+  let diff = nextAngle - prevAngle;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
+// ---------- MULTI-TOUCH CANVAS POINTER INPUT ----------
 canvas.addEventListener('pointerdown', (e) => {
   if (state.phase !== 'playing') return;
-  if (activePointerId !== null) return;
   e.preventDefault();
   sfx.unlock();
-  activePointerId = e.pointerId;
   canvas.setPointerCapture(e.pointerId);
+  activePointers.set(e.pointerId, {
+    clientX: e.clientX,
+    clientY: e.clientY,
+    pointerType: e.pointerType,
+  });
 
-  if (state.activeTool === 'clippers') {
-    sfx.startClipperHum();
+  const worldPos = clientToWorld(e.clientX, e.clientY, e.pointerType);
+
+  // 1. If customer fainted and this finger grabs the drooped head prop zone, dedicate it to propping the head!
+  if (state.faint.active && propPointerId === null && isInFaintPropGrabZone(worldPos)) {
+    propPointerId = e.pointerId;
+    state.headProppedByTouch = true;
+    propFaintingHead(state, 0.45);
+    return;
   }
 
-  const ev = handlePointerDown(state, clientToWorld(e.clientX, e.clientY, e.pointerType));
-  playEventsAudio(ev);
+  // 2. Two fingers down (and not propping a fainted head): enter Pinch (Size) + Twist (Angle) mode!
+  if (activePointers.size >= 2 && propPointerId === null) {
+    handlePointerUp(state);
+    sfx.stopClipperHum();
+    cutPointerId = null;
+    const pts = Array.from(activePointers.values());
+    const dx = pts[1].clientX - pts[0].clientX;
+    const dy = pts[1].clientY - pts[0].clientY;
+    prevPinchDist = Math.max(20, Math.hypot(dx, dy));
+    prevTwistAngle = Math.atan2(dy, dx);
+    gestureActive = true;
+    syncToolButtons();
+    return;
+  }
+
+  // 3. Single active cutting/spraying finger (works simultaneously with propPointerId during faint rescue!)
+  if (cutPointerId === null) {
+    cutPointerId = e.pointerId;
+    if (state.activeTool === 'clippers') {
+      sfx.startClipperHum();
+    }
+    const ev = handlePointerDown(state, worldPos);
+    playEventsAudio(ev);
+  }
 });
 
 canvas.addEventListener('pointermove', (e) => {
   if (state.phase !== 'playing') return;
-  if (activePointerId !== null && e.pointerId !== activePointerId) return;
+  const prevEntry = activePointers.get(e.pointerId);
+  if (prevEntry) {
+    const deltaY = e.clientY - prevEntry.clientY;
+    activePointers.set(e.pointerId, {
+      clientX: e.clientX,
+      clientY: e.clientY,
+      pointerType: e.pointerType,
+    });
+
+    // Propping fainted head upright with left finger!
+    if (e.pointerId === propPointerId) {
+      state.headProppedByTouch = true;
+      // Pushing upward when slumped forward (droopDir > 0) or pulling downward when drooped back (droopDir < 0)
+      const helpfulMove = state.faint.droopDir > 0 ? deltaY < 2 : deltaY > -2;
+      propFaintingHead(state, helpfulMove ? 0.16 : 0.06);
+      return;
+    }
+
+    // Two-finger pinch (size) + twist (angle)
+    if (gestureActive && activePointers.size >= 2 && propPointerId === null) {
+      const pts = Array.from(activePointers.values());
+      const dx = pts[1].clientX - pts[0].clientX;
+      const dy = pts[1].clientY - pts[0].clientY;
+      const dist = Math.max(20, Math.hypot(dx, dy));
+      const angle = Math.atan2(dy, dx);
+
+      if (prevPinchDist !== null && prevTwistAngle !== null) {
+        const scaleRatio = dist / prevPinchDist;
+        const angleDelta = shortestAngleDiff(angle, prevTwistAngle);
+        applyTwoFingerGesture(state, scaleRatio, angleDelta);
+        syncToolButtons();
+      }
+      prevPinchDist = dist;
+      prevTwistAngle = angle;
+      return;
+    }
+  }
+
+  if (cutPointerId !== null && e.pointerId !== cutPointerId) return;
   const ev = handlePointerMove(state, clientToWorld(e.clientX, e.clientY, e.pointerType));
   playEventsAudio(ev);
 });
 
 function releasePointer(e: PointerEvent): void {
-  if (activePointerId !== null && e.pointerId !== activePointerId) return;
-  activePointerId = null;
-  handlePointerUp(state);
-  sfx.stopClipperHum();
+  activePointers.delete(e.pointerId);
+
+  if (e.pointerId === propPointerId) {
+    propPointerId = null;
+    state.headProppedByTouch = false;
+  }
+
+  if (e.pointerId === cutPointerId) {
+    cutPointerId = null;
+    handlePointerUp(state);
+    sfx.stopClipperHum();
+  }
+
+  if (activePointers.size < 2 && gestureActive) {
+    gestureActive = false;
+    prevPinchDist = null;
+    prevTwistAngle = null;
+    syncToolButtons();
+  }
 }
 
 canvas.addEventListener('pointerup', releasePointer);

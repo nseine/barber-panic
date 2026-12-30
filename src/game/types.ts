@@ -1,8 +1,4 @@
-export type ToolId = 'clippers' | 'scissors' | 'razor';
-
-export type BladeDir = 'nw' | 'ne';
-
-export type BrushSize = 'S' | 'M' | 'L';
+export type ToolId = 'clippers' | 'scissors' | 'razor' | 'growSpray';
 
 export type DistractionType = 'hotTowel' | 'powderCloud' | 'magazine';
 
@@ -11,6 +7,19 @@ export interface ActiveDistraction {
   remaining: number;
   duration: number;
   quote: string;
+}
+
+export interface FaintState {
+  active: boolean;
+  /** -1 = head drooped backward/up, +1 = head slumped forward/down */
+  droopDir: -1 | 1;
+  /** 0 = upright (propped!), 1 = fully drooped/slumped */
+  droopAmount: number;
+  /** How much target hair needs to be regrown/stabilized to wake them up */
+  recoveryNeeded: number;
+  recoveryProgress: number;
+  /** Temporary upright hold timer when pushed/pulled back */
+  proppedTimer: number;
 }
 
 export type HairLayer = 'back' | 'leftSide' | 'rightSide' | 'crown' | 'bangs';
@@ -136,8 +145,11 @@ export interface ActiveHazard {
 
 export interface CutResult {
   strandsCut: number;
+  strandsGrown: number;
   overcutCount: number;
   overcutAngerDelta: number;
+  overcutShockDelta: number;
+  razorSnagCount: number;
   cleanCutCount: number;
   newClippings: HairClipping[];
   sparks: CutSpark[];
@@ -159,7 +171,12 @@ export interface RoundEvaluation {
 
 export interface GameEvents {
   cutSnips: number;
+  growSprayed: number;
   overcutTriggered: boolean;
+  razorSnagTriggered: boolean;
+  faintTriggered: boolean;
+  faintRecovered: boolean;
+  timeBonusSec: number;
   nickZone: NickZoneId | null;
   hazardTelegraph: HazardType | null;
   hazardTriggered: HazardType | null;
@@ -189,12 +206,26 @@ export interface GameState {
   nickMarks: NickMark[];
 
   activeTool: ToolId;
-  bladeDir: BladeDir;
-  brushSize: BrushSize;
+  /** Continuous directional blade angle in radians (default -3*PI/4 = NW, -PI/4 = NE) */
+  bladeAngle: number;
+  /** Continuous brush head scale from 0.55 (fine) to 1.75 (wide) via pinch gesture */
+  brushScale: number;
   zoomed: boolean;
   stallsRemaining: number;
   distraction: ActiveDistraction | null;
   baldRatio: number; // 0..1 fraction of strands shaved to bare skin
+
+  /** Shock & Faint head-droop + Grow Spray rescue state */
+  shockAccumulator: number;
+  faint: FaintState;
+  headProppedByTouch: boolean;
+
+  /** Clean-cut streak for arcade time replenishment */
+  cleanCutProgress: number;
+  timeBonusFlash: number;
+  lastTimeBonusText: string;
+  razorSnagCooldown: number;
+
   timeRemaining: number;
   timeLimit: number;
   passThreshold: number;

@@ -11,7 +11,7 @@ export const HAIRCUTS: HaircutSpec[] = [
     shortName: 'BUZZ CUT',
     promptQuote: '"Take it all down short and even! Warm-up round!"',
     tipText: 'Use Clippers to buzz everything nice and short.',
-    baseTimeSec: 28,
+    baseTimeSec: 38,
     basePassScore: 65,
     targetForStrand: (layer: HairLayer) => {
       if (layer === 'crown') return 0.14;
@@ -25,7 +25,7 @@ export const HAIRCUTS: HaircutSpec[] = [
     shortName: 'MOHAWK',
     promptQuote: '"Shave the sides slick, keep the center sky-high!"',
     tipText: 'Razor/Clippers on sides — DO NOT chop the center ridge!',
-    baseTimeSec: 25,
+    baseTimeSec: 35,
     basePassScore: 66,
     targetForStrand: (layer: HairLayer, zone: number) => {
       if (layer === 'crown') {
@@ -46,7 +46,7 @@ export const HAIRCUTS: HaircutSpec[] = [
     shortName: 'BOWL CUT',
     promptQuote: '"Give me that crisp mushroom lid and straight bangs!"',
     tipText: 'Scissors across the forehead; buzz underneath the ears.',
-    baseTimeSec: 26,
+    baseTimeSec: 36,
     basePassScore: 66,
     targetForStrand: (layer: HairLayer, zone: number) => {
       if (layer === 'crown') return 0.58;
@@ -63,7 +63,7 @@ export const HAIRCUTS: HaircutSpec[] = [
     shortName: 'HIGH FADE',
     promptQuote: '"Skin-tight on the sides, neat medium top!"',
     tipText: 'Shave sides close, trim the top to medium with Scissors.',
-    baseTimeSec: 25,
+    baseTimeSec: 35,
     basePassScore: 67,
     targetForStrand: (layer: HairLayer, zone: number) => {
       if (layer === 'crown') {
@@ -83,7 +83,7 @@ export const HAIRCUTS: HaircutSpec[] = [
     shortName: 'SIDE SWOOP',
     promptQuote: '"Buzz my right side, keep a long dramatic swoop on the left!"',
     tipText: 'Buzz the right side short; leave the left side & swoop long!',
-    baseTimeSec: 24,
+    baseTimeSec: 34,
     basePassScore: 67,
     targetForStrand: (layer: HairLayer, zone: number) => {
       if (layer === 'rightSide') return 0.08;
@@ -104,7 +104,7 @@ export const HAIRCUTS: HaircutSpec[] = [
     shortName: 'CHIC BOB',
     promptQuote: '"Trim the bangs neat and tidy the top — keep my length!"',
     tipText: 'Use Scissors carefully! Keep the sides & back long and full.',
-    baseTimeSec: 24,
+    baseTimeSec: 34,
     basePassScore: 68,
     targetForStrand: (layer: HairLayer) => {
       if (layer === 'back') return 0.82;
@@ -119,7 +119,7 @@ export const HAIRCUTS: HaircutSpec[] = [
     shortName: 'FLAT-TOP',
     promptQuote: '"I want a table-flat top and razor-clean sides!"',
     tipText: 'Shave the sides tight and snip a crisp flat line across the top.',
-    baseTimeSec: 23,
+    baseTimeSec: 33,
     basePassScore: 68,
     targetForStrand: (
       layer: HairLayer,
@@ -146,7 +146,7 @@ export const HAIRCUTS: HaircutSpec[] = [
     shortName: 'MULLET',
     promptQuote: '"Business in the front, FULL PARTY in the back!"',
     tipText: 'Short bangs, top & sides — DO NOT chop the long hair behind the ears!',
-    baseTimeSec: 23,
+    baseTimeSec: 33,
     basePassScore: 68,
     targetForStrand: (layer: HairLayer) => {
       if (layer === 'back') return 0.94;
@@ -161,7 +161,7 @@ export const HAIRCUTS: HaircutSpec[] = [
     shortName: 'FULL BALD',
     promptQuote: '"Shave it ALL off! I want that aerodynamic mirror shine!"',
     tipText: 'Use the Razor (try Size L!) to shave EVERY strand down to glossy bald!',
-    baseTimeSec: 25,
+    baseTimeSec: 35,
     basePassScore: 70,
     targetForStrand: () => 0.0,
   },

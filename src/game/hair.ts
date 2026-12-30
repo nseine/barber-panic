@@ -1,6 +1,4 @@
 import {
-  BladeDir,
-  BrushSize,
   CutResult,
   CutSpark,
   HairClipping,
@@ -14,24 +12,23 @@ import {
 } from './types';
 
 export interface StrokeOptions {
-  brushSize?: BrushSize;
-  bladeDir?: BladeDir;
+  brushScale?: number;
+  bladeAngle?: number;
 }
 
-export function getBrushSizeMultiplier(size: BrushSize): number {
-  return size === 'S' ? 0.55 : size === 'L' ? 1.55 : 1.0;
-}
+export const RAZOR_MAX_SAFE_LENGTH = 0.42;
 
 /**
- * Computes the directional active blade edge offset in head-local/world pixels.
- * 'nw' points up-left (-0.707, -0.707); 'ne' points up-right (+0.707, -0.707).
+ * Computes the directional active blade edge offset in head-local/world pixels
+ * from a continuous bladeAngle (default -3*PI/4 = NW, -PI/4 = NE).
  */
-export function getBladeEdgeOffset(tool: ToolId, bladeDir: BladeDir, brushSize: BrushSize): Vec2 {
-  const baseReach = tool === 'razor' ? 14 : tool === 'clippers' ? 12 : 10;
-  const reach = baseReach * (brushSize === 'S' ? 0.8 : brushSize === 'L' ? 1.2 : 1.0);
-  const dx = bladeDir === 'nw' ? -0.7071 : 0.7071;
-  const dy = -0.7071;
-  return { x: dx * reach, y: dy * reach };
+export function getBladeEdgeOffset(tool: ToolId, bladeAngle: number, brushScale: number): Vec2 {
+  const baseReach = tool === 'razor' ? 14 : tool === 'clippers' ? 12 : tool === 'growSpray' ? 14 : 10;
+  const reach = baseReach * (0.68 + brushScale * 0.32);
+  return {
+    x: Math.cos(bladeAngle) * reach,
+    y: Math.sin(bladeAngle) * reach,
+  };
 }
 
 export function computeBaldRatio(strands: HairStrand[]): number {
@@ -225,23 +222,73 @@ export function applyToolStroke(
   const newClippings: HairClipping[] = [];
   const sparks: CutSpark[] = [];
   let strandsCut = 0;
+  let strandsGrown = 0;
   let overcutCount = 0;
   let cleanCutCount = 0;
   let overcutAngerDelta = 0;
+  let overcutShockDelta = 0;
+  let razorSnagCount = 0;
 
-  const brushSize: BrushSize = options?.brushSize ?? 'M';
-  const sizeMult = getBrushSizeMultiplier(brushSize);
-
+  const sizeMult = clamp(options?.brushScale ?? 1.0, 0.5, 1.8);
   const swipeDx = p2.x - p1.x;
   const swipeDy = p2.y - p1.y;
 
-  const baseRadius = tool === 'clippers' ? 28 : tool === 'razor' ? 19 : 11;
+  const baseRadius = tool === 'clippers' ? 28 : tool === 'razor' ? 19 : tool === 'growSpray' ? 32 : 11;
   const hitRadius = baseRadius * sizeMult;
   const hitRadiusSq = hitRadius * hitRadius;
   const rustleRadiusSq = Math.max(44, hitRadius * 1.9) ** 2;
-  const minFloor = tool === 'razor' ? 0 : tool === 'clippers' ? 0.08 : 0.14;
-  // Scissors are calm precision shaping tools (0.45x overcut anger vs clippers/razor)
-  const toolAngerFactor = tool === 'scissors' ? 0.45 : tool === 'razor' ? 1.15 : 1.0;
+
+  // Hair Growth Spray: regrows over-cut/short strands smoothly with bubbly green mist!
+  if (tool === 'growSpray') {
+    for (const s of strands) {
+      const root: Vec2 = { x: s.rootX, y: s.rootY };
+      const tip = getStrandTip(s, Math.max(s.length, 0.25));
+      const { distSq } = closestSegments(p1, p2, root, tip);
+      if (distSq > hitRadiusSq) continue;
+
+      const growCap = Math.min(0.96, Math.max(s.targetLength, 0.65));
+      if (s.length >= growCap - 0.01) continue;
+
+      const nextLen = Math.min(growCap, s.length + 0.26);
+      if (nextLen - s.length < 0.015) continue;
+
+      s.length = nextLen;
+      s.penalizedDeficit = Math.max(0, Math.max(0, s.targetLength - OVERCUT_TOLERANCE) - s.length);
+      s.swayVel = clamp(s.swayVel + (Math.random() - 0.5) * 4, -8, 8);
+      strandsGrown++;
+
+      if (sparks.length < 16) {
+        const pt = getStrandTip(s);
+        const wPt = worldTransform ? worldTransform(pt) : pt;
+        sparks.push({
+          x: wPt.x,
+          y: wPt.y,
+          vx: (Math.random() - 0.5) * 90,
+          vy: -45 - Math.random() * 80,
+          color: sparks.length % 2 === 0 ? '#34d399' : '#bbf7d0',
+          size: 5.5,
+          life: 0,
+          maxLife: 0.36,
+        });
+      }
+    }
+    return {
+      strandsCut: 0,
+      strandsGrown,
+      overcutCount: 0,
+      overcutAngerDelta: 0,
+      overcutShockDelta: 0,
+      razorSnagCount: 0,
+      cleanCutCount: 0,
+      newClippings,
+      sparks,
+    };
+  }
+
+  // Clippers now cut almost down to blade level (0.025) so slipping causes real freakouts!
+  const minFloor = tool === 'razor' ? 0 : tool === 'clippers' ? 0.025 : 0.14;
+  // Scissors are calm precision shaping; clippers & razor trigger strong freakout on over-cuts
+  const toolAngerFactor = tool === 'scissors' ? 0.45 : tool === 'clippers' ? 1.25 : 1.15;
 
   for (const s of strands) {
     if (s.length <= minFloor + 0.005) continue;
@@ -258,16 +305,39 @@ export function applyToolStroke(
 
     if (distSq > hitRadiusSq) continue;
 
+    // Using the Shaving Blade directly on untrimmed long hair (> 0.42) SNAGS & YANKS painfully!
+    if (tool === 'razor' && s.length > RAZOR_MAX_SAFE_LENGTH) {
+      razorSnagCount++;
+      s.swayVel = clamp(s.swayVel + (swipeDx >= 0 ? 7.5 : -7.5), -12, 12);
+      // Ragged yank only pulls a tiny frayed bit off rather than shaving cleanly
+      s.length = Math.max(RAZOR_MAX_SAFE_LENGTH + 0.05, s.length - 0.03);
+      if (sparks.length < 14) {
+        const pt = getStrandTip(s, s.length * 0.6);
+        const wPt = worldTransform ? worldTransform(pt) : pt;
+        sparks.push({
+          x: wPt.x,
+          y: wPt.y,
+          vx: (Math.random() - 0.5) * 140,
+          vy: -40 - Math.random() * 80,
+          color: '#ff3b4d',
+          size: 6,
+          life: 0,
+          maxLife: 0.34,
+        });
+      }
+      continue;
+    }
+
     let newLen = s.length;
     if (tool === 'scissors') {
       // Exact slice where swipe crosses the strand!
       newLen = clamp(v * s.length, minFloor, s.length);
     } else if (tool === 'clippers') {
-      // Wide buzz: snaps aggressively to stubble near root/lower half, otherwise buzzes below contact
-      newLen = v < 0.45 ? minFloor : clamp(v * s.length - 0.12, minFloor, s.length);
+      // Aggressive zero-guard buzz: strips down nearly to bald (0.025) on contact!
+      newLen = v < 0.52 ? minFloor : clamp(v * s.length - 0.16, minFloor, s.length);
     } else {
-      // Razor: shaves clean all the way down to glossy bare skin (0.00)
-      newLen = v < 0.65 || brushSize === 'L' ? 0 : clamp(v * s.length - 0.22, 0, s.length);
+      // Shaving blade on pre-trimmed short hair polishes smoothly down to bare skin (0.00)!
+      newLen = v < 0.7 || sizeMult >= 1.3 ? 0 : clamp(v * s.length - 0.24, 0, s.length);
     }
 
     const cutAmount = s.length - newLen;
@@ -289,6 +359,7 @@ export function applyToolStroke(
       if (incremental > 0.01) {
         s.penalizedDeficit = Math.max(s.penalizedDeficit, totalDeficit);
         overcutAngerDelta += incremental * 4.8 * irritability * toolAngerFactor;
+        overcutShockDelta += incremental;
         overcutCount++;
         wasOvercut = true;
       }
@@ -329,8 +400,11 @@ export function applyToolStroke(
 
   return {
     strandsCut,
+    strandsGrown,
     overcutCount,
     overcutAngerDelta,
+    overcutShockDelta,
+    razorSnagCount,
     cleanCutCount,
     newClippings,
     sparks,

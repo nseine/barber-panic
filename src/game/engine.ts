@@ -9,8 +9,8 @@ import {
 import { generateCustomerAppearance, getHaircutForCustomer } from './haircuts';
 import {
   ActiveHazard,
-  BrushSize,
   DistractionType,
+  FaintState,
   GameEvents,
   GameState,
   HazardType,
@@ -24,8 +24,13 @@ import {
 } from './types';
 
 const NICK_COOLDOWN_SEC = 0.45;
+const RAZOR_SNAG_COOLDOWN_SEC = 0.55;
 const WALKOUT_ANIM_SEC = 1.35;
 const STALLS_PER_CUSTOMER = 3;
+const CLEAN_CUTS_PER_TIME_BONUS = 12;
+const TIME_BONUS_AMOUNT = 2;
+const FAINT_SHOCK_THRESHOLD = 1.35;
+const DEFAULT_BLADE_ANGLE = -Math.PI * 0.75; // NW (up-left)
 
 const DISTRACTION_DECK: { type: DistractionType; duration: number; angerDrop: number; quote: string }[] = [
   {
@@ -73,7 +78,12 @@ const WALKOUT_QUOTES = [
 function emptyEvents(): GameEvents {
   return {
     cutSnips: 0,
+    growSprayed: 0,
     overcutTriggered: false,
+    razorSnagTriggered: false,
+    faintTriggered: false,
+    faintRecovered: false,
+    timeBonusSec: 0,
     nickZone: null,
     hazardTelegraph: null,
     hazardTriggered: null,
@@ -81,6 +91,17 @@ function emptyEvents(): GameEvents {
     walkoutTriggered: false,
     urgentTick: false,
     revealPassed: null,
+  };
+}
+
+function emptyFaint(): FaintState {
+  return {
+    active: false,
+    droopDir: 1,
+    droopAmount: 0,
+    recoveryNeeded: 8,
+    recoveryProgress: 0,
+    proppedTimer: 0,
   };
 }
 
@@ -124,9 +145,9 @@ function setupCustomerRound(state: GameState, customerIndex: number): void {
   const customer = generateCustomerAppearance(customerIndex);
   const strands = createStrandsForHaircut(haircut);
 
-  // Escalate pressure cleanly over the shift
-  const timeReduction = Math.min(8, Math.floor((customerIndex - 1) * 0.85));
-  const timeLimit = Math.max(15, haircut.baseTimeSec - timeReduction);
+  // Generous starting clocks that still tighten across the shift + replenish on good cutting!
+  const timeReduction = Math.min(9, Math.floor((customerIndex - 1) * 0.9));
+  const timeLimit = Math.max(25, haircut.baseTimeSec - timeReduction);
   const passThreshold = Math.min(75, haircut.basePassScore + (customer.isVip ? 4 : 0));
 
   state.customerIndex = customerIndex;
@@ -148,6 +169,13 @@ function setupCustomerRound(state: GameState, customerIndex: number): void {
   state.distraction = null;
   state.baldRatio = 0;
   state.zoomed = false;
+  state.shockAccumulator = 0;
+  state.faint = emptyFaint();
+  state.headProppedByTouch = false;
+  state.cleanCutProgress = 0;
+  state.timeBonusFlash = 0;
+  state.lastTimeBonusText = '';
+  state.razorSnagCooldown = 0;
 
   state.headOffsetX = 0;
   state.headOffsetY = 0;
@@ -195,12 +223,19 @@ export function createInitialState(bestShiftTips = 0): GameState {
     nickMarks: [],
 
     activeTool: 'clippers',
-    bladeDir: 'nw',
-    brushSize: 'M',
+    bladeAngle: DEFAULT_BLADE_ANGLE,
+    brushScale: 1.0,
     zoomed: false,
     stallsRemaining: STALLS_PER_CUSTOMER,
     distraction: null,
     baldRatio: 0,
+    shockAccumulator: 0,
+    faint: emptyFaint(),
+    headProppedByTouch: false,
+    cleanCutProgress: 0,
+    timeBonusFlash: 0,
+    lastTimeBonusText: '',
+    razorSnagCooldown: 0,
     timeRemaining: haircut.baseTimeSec,
     timeLimit: haircut.baseTimeSec,
     passThreshold: haircut.basePassScore,
@@ -242,8 +277,8 @@ export function beginShift(state: GameState): void {
   state.streak = 0;
   state.bestStreak = 0;
   state.activeTool = 'clippers';
-  state.bladeDir = 'nw';
-  state.brushSize = 'M';
+  state.bladeAngle = DEFAULT_BLADE_ANGLE;
+  state.brushScale = 1.0;
   state.zoomed = false;
   setupCustomerRound(state, 1);
 }
@@ -263,12 +298,34 @@ export function selectTool(state: GameState, tool: ToolId): void {
   state.activeTool = tool;
 }
 
-export function toggleBladeDir(state: GameState): void {
-  state.bladeDir = state.bladeDir === 'nw' ? 'ne' : 'nw';
+/**
+ * Multi-touch pinch (scaleRatio) & two-finger twist (angleDeltaRad) control for brush size & blade direction!
+ */
+export function applyTwoFingerGesture(
+  state: GameState,
+  scaleRatio: number,
+  angleDeltaRad: number
+): void {
+  if (Number.isFinite(scaleRatio) && scaleRatio > 0) {
+    state.brushScale = Math.max(0.55, Math.min(1.75, state.brushScale * scaleRatio));
+  }
+  if (Number.isFinite(angleDeltaRad)) {
+    state.bladeAngle = Math.max(
+      -Math.PI * 0.96,
+      Math.min(-Math.PI * 0.04, state.bladeAngle + angleDeltaRad)
+    );
+  }
 }
 
-export function selectBrushSize(state: GameState, size: BrushSize): void {
-  state.brushSize = size;
+/**
+ * Pushes or pulls a fainting customer's drooping head back upright (left finger prop!).
+ */
+export function propFaintingHead(state: GameState, amount = 0.35): void {
+  if (!state.faint.active) return;
+  state.faint.droopAmount = Math.max(0, state.faint.droopAmount - amount);
+  if (state.faint.droopAmount < 0.35) {
+    state.faint.proppedTimer = Math.max(state.faint.proppedTimer, 2.4);
+  }
 }
 
 export function toggleZoom(state: GameState): void {
@@ -364,12 +421,12 @@ function applyStrokeAndHazards(
 ): void {
   if (state.phase !== 'playing') return;
 
-  // Offset stroke to the directional active blade edge (NW or NE) so angling away protects skin!
-  const edge = getBladeEdgeOffset(state.activeTool, state.bladeDir, state.brushSize);
+  // Offset stroke to the directional active blade edge (continuous bladeAngle + brushScale)
+  const edge = getBladeEdgeOffset(state.activeTool, state.bladeAngle, state.brushScale);
   const b1: Vec2 = { x: p1Local.x + edge.x, y: p1Local.y + edge.y };
   const b2: Vec2 = { x: p2Local.x + edge.x, y: p2Local.y + edge.y };
 
-  // 1. Cut hair strands along the active blade edge
+  // 1. Apply tool stroke (cut hair, snag razor on long hair, or spray Grow Spray!)
   const cutRes = applyToolStroke(
     state.strands,
     state.activeTool,
@@ -378,10 +435,10 @@ function applyStrokeAndHazards(
     state.customer.hairColor,
     state.customer.irritability,
     (pt) => headLocalToWorld(state, pt),
-    { brushSize: state.brushSize, bladeDir: state.bladeDir }
+    { brushScale: state.brushScale, bladeAngle: state.bladeAngle }
   );
 
-  if (cutRes.strandsCut > 0) {
+  if (cutRes.strandsCut > 0 || cutRes.strandsGrown > 0) {
     state.baldRatio = computeBaldRatio(state.strands);
   }
 
@@ -396,14 +453,107 @@ function applyStrokeAndHazards(
   }
 
   events.cutSnips += cutRes.strandsCut;
+  events.growSprayed += cutRes.strandsGrown;
 
+  // Hair Growth Spray rescue! If the customer fainted, propping their head upright + spraying wakes them up!
+  if (state.activeTool === 'growSpray') {
+    if (cutRes.strandsGrown > 0) {
+      if (state.faint.active) {
+        if (state.faint.droopAmount < 0.45) {
+          state.faint.recoveryProgress += cutRes.strandsGrown;
+          state.anger = Math.max(0, state.anger - cutRes.strandsGrown * 0.6);
+          if (state.faint.recoveryProgress >= state.faint.recoveryNeeded) {
+            state.faint = emptyFaint();
+            state.shockAccumulator = 0;
+            state.anger = Math.max(0, state.anger - 16);
+            events.faintRecovered = true;
+            setCallout(state, 'WHOA! I MUST\'VE DREAMED THAT!', 'happy', 1.6);
+          }
+        } else {
+          setCallout(
+            state,
+            state.faint.droopDir > 0
+              ? 'PUSH THEIR HEAD UP FIRST!'
+              : 'PULL THEIR HEAD BACK UP FIRST!',
+            'warn',
+            1.1
+          );
+        }
+      } else {
+        // Spraying outside a faint also calms a little anger
+        state.anger = Math.max(0, state.anger - cutRes.strandsGrown * 0.35);
+      }
+    }
+    return; // Grow spray never nicks skin!
+  }
+
+  // Razor snag penalty if used directly on untrimmed long hair (> 0.42)
+  if (cutRes.razorSnagCount > 0 && state.razorSnagCooldown <= 0) {
+    state.razorSnagCooldown = RAZOR_SNAG_COOLDOWN_SEC;
+    state.cleanCutProgress = 0;
+    events.razorSnagTriggered = true;
+    state.screenShake = Math.max(state.screenShake, 8.5);
+    setCallout(state, 'YOWCH! TRIM SHORT BEFORE BLADE!', 'danger', 1.45);
+    addAnger(state, Math.round(15 * state.customer.irritability), events);
+  }
+
+  if (state.phase !== 'playing') return;
+
+  // Clean cutting streak -> arcade time replenishment!
+  if (cutRes.cleanCutCount > 0 && cutRes.overcutCount === 0 && cutRes.razorSnagCount === 0) {
+    state.cleanCutProgress += cutRes.cleanCutCount;
+    while (state.cleanCutProgress >= CLEAN_CUTS_PER_TIME_BONUS) {
+      state.cleanCutProgress -= CLEAN_CUTS_PER_TIME_BONUS;
+      state.timeRemaining = Math.min(state.timeLimit + 10, state.timeRemaining + TIME_BONUS_AMOUNT);
+      events.timeBonusSec += TIME_BONUS_AMOUNT;
+      state.timeBonusFlash = 1.0;
+      state.lastTimeBonusText = `+${TIME_BONUS_AMOUNT}s CLEAN!`;
+    }
+  }
+
+  // Over-cut anger & Shock/Faint trigger!
   // If the customer is blinded/distracted (hot towel / powder / magazine), they CANNOT see over-cuts!
   if (cutRes.overcutAngerDelta > 0 && !state.distraction) {
+    state.cleanCutProgress = 0;
     events.overcutTriggered = true;
-    state.screenShake = Math.max(state.screenShake, 5.5);
-    addAnger(state, cutRes.overcutAngerDelta, events);
-    if (state.phase === 'playing' && (!state.callout || state.callout.tone !== 'danger')) {
-      setCallout(state, pickRandom(OVERCUT_SHOUTS), 'warn', 1.1);
+    state.screenShake = Math.max(state.screenShake, 6.0);
+
+    // Accumulate chunk shock -> customer gasps & faints, head droops back or forward!
+    // Triggering faint BEFORE instant walkout gives the player a frantic chance to prop their head & spray Grow Spray!
+    let justFainted = false;
+    if (!state.faint.active) {
+      state.shockAccumulator += cutRes.overcutShockDelta;
+      if (state.shockAccumulator >= FAINT_SHOCK_THRESHOLD) {
+        const dir: -1 | 1 = Math.random() < 0.5 ? -1 : 1;
+        state.faint = {
+          active: true,
+          droopDir: dir,
+          droopAmount: 0.35,
+          recoveryNeeded: 8,
+          recoveryProgress: 0,
+          proppedTimer: 0,
+        };
+        state.shockAccumulator = 0;
+        events.faintTriggered = true;
+        justFainted = true;
+        state.screenShake = Math.max(state.screenShake, 9);
+        setCallout(
+          state,
+          dir > 0 ? 'GASP! PUSH HEAD UP + GROW!' : 'GASP! PULL HEAD DOWN + GROW!',
+          'danger',
+          2.2
+        );
+      } else if (!state.callout || state.callout.tone !== 'danger') {
+        setCallout(state, pickRandom(OVERCUT_SHOUTS), 'warn', 1.1);
+      }
+    }
+
+    const cappedAnger = Math.min(44, cutRes.overcutAngerDelta);
+    if (justFainted && state.anger + cappedAnger >= 95) {
+      state.anger = Math.max(state.anger, 88);
+      state.angerFlash = 0.85;
+    } else {
+      addAnger(state, cappedAnger, events);
     }
   }
 
@@ -424,6 +574,7 @@ function applyStrokeAndHazards(
   }
   if (hitZone && state.nickCooldowns[hitZone] <= 0) {
     state.nickCooldowns[hitZone] = NICK_COOLDOWN_SEC;
+    state.cleanCutProgress = 0;
     state.nicksCount++;
     events.nickZone = hitZone;
     // Physical pain immediately snaps the customer out of any distraction!
@@ -710,7 +861,12 @@ export function stepGame(state: GameState, rawDt: number): GameEvents {
     remaining -= dt;
     const ev = stepGameSubstep(state, dt);
     merged.cutSnips += ev.cutSnips;
+    merged.growSprayed += ev.growSprayed;
     merged.overcutTriggered = merged.overcutTriggered || ev.overcutTriggered;
+    merged.razorSnagTriggered = merged.razorSnagTriggered || ev.razorSnagTriggered;
+    merged.faintTriggered = merged.faintTriggered || ev.faintTriggered;
+    merged.faintRecovered = merged.faintRecovered || ev.faintRecovered;
+    merged.timeBonusSec += ev.timeBonusSec;
     if (ev.nickZone) merged.nickZone = ev.nickZone;
     if (ev.hazardTelegraph) merged.hazardTelegraph = ev.hazardTelegraph;
     if (ev.hazardTriggered) merged.hazardTriggered = ev.hazardTriggered;
@@ -725,9 +881,12 @@ export function stepGame(state: GameState, rawDt: number): GameEvents {
 function stepGameSubstep(state: GameState, dt: number): GameEvents {
   const events = emptyEvents();
 
-  // Decay visual flashes & shakes
+  // Decay visual flashes, shakes & cooldowns
   state.screenShake = Math.max(0, state.screenShake - dt * 32);
   state.angerFlash = Math.max(0, state.angerFlash - dt * 2.4);
+  state.timeBonusFlash = Math.max(0, state.timeBonusFlash - dt * 1.4);
+  state.razorSnagCooldown = Math.max(0, state.razorSnagCooldown - dt);
+  state.shockAccumulator = Math.max(0, state.shockAccumulator - dt * 0.35);
 
   if (state.callout) {
     state.callout.remaining -= dt;
@@ -793,8 +952,21 @@ function stepGameSubstep(state: GameState, dt: number): GameEvents {
     return events;
   }
 
-  // 2. Step telegraphed customer hazards
-  stepHazard(state, dt, events);
+  // 2. Step either fainting head-droop physics OR telegraphed customer hazards
+  if (state.faint.active) {
+    state.faint.proppedTimer = Math.max(0, state.faint.proppedTimer - dt);
+    if (!state.headProppedByTouch && state.faint.proppedTimer <= 0) {
+      state.faint.droopAmount = Math.min(1, state.faint.droopAmount + dt * 0.9);
+    }
+    // Apply dramatic forward slump (+Y) or backward head-drop (-Y) + tilt!
+    const d = state.faint.droopAmount;
+    const dir = state.faint.droopDir;
+    state.headOffsetX = Math.sin(state.timeRemaining * 4) * 3 * d;
+    state.headOffsetY = (dir > 0 ? 46 : -38) * d;
+    state.headRotation = dir * 0.34 * d;
+  } else {
+    stepHazard(state, dt, events);
+  }
 
   // 3. If finger is held down while head lurches, slice / nick under the stationary blade!
   if (state.pointerDown && state.pointerWorld) {

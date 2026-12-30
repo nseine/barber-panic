@@ -1,6 +1,7 @@
 import {
   ActiveDistraction,
   CustomerAppearance,
+  FaintState,
   GameState,
   HairLayer,
   HairStrand,
@@ -15,7 +16,7 @@ import {
   WORLD_W,
 } from '../game/types';
 import { worldToHeadLocal } from '../game/engine';
-import { computeBaldRatio, getBladeEdgeOffset, getBrushSizeMultiplier } from '../game/hair';
+import { computeBaldRatio, getBladeEdgeOffset } from '../game/hair';
 
 function shadeHex(hex: string, amount: number): string {
   const clean = hex.replace('#', '');
@@ -37,6 +38,7 @@ interface PortraitOptions {
   showDangerGlow?: boolean;
   activeTool?: ToolId;
   distraction?: ActiveDistraction | null;
+  faint?: FaintState;
   baldRatio?: number;
 }
 
@@ -256,8 +258,19 @@ function drawCustomerHead(
 
   // 6. Expressive Face
   const isSneezing = hazardType === 'sneeze' && (hazardStage === 'telegraph' || hazardStage === 'active');
+  const isFainted = Boolean(opts.faint?.active) && !useTargetLengths;
   const eyeY = 6;
   const eyeSep = 28;
+
+  // Pale shocked green tint when fainting!
+  if (isFainted) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(0, 0, HEAD_RX, HEAD_RY, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(180, 235, 195, 0.34)';
+    ctx.fill();
+    ctx.restore();
+  }
 
   // Compute pupil look direction toward active tool
   let lookX = 0;
@@ -270,7 +283,30 @@ function drawCustomerHead(
 
   for (const side of [-1, 1]) {
     const ex = side * eyeSep;
-    if (isSneezing) {
+    if (isFainted) {
+      // Spinning dizzy cartoon spiral eyes (@ @)!
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#22171d';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(ex, eyeY, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = '#22171d';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      const spin = timeSec * 7 * side;
+      for (let t = 0; t <= 16; t++) {
+        const a = spin + t * 0.55;
+        const r = t * 0.55;
+        const sx = ex + Math.cos(a) * r;
+        const sy = eyeY + Math.sin(a) * r;
+        if (t === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.stroke();
+    } else if (isSneezing) {
       // Scrunched tight > < eyes during sneeze!
       ctx.strokeStyle = '#22171d';
       ctx.lineWidth = 4;
@@ -372,13 +408,20 @@ function drawCustomerHead(
     }
   }
 
-  // Mouth (reacts strongly to anger & sneeze!)
+  // Mouth (reacts strongly to anger, faint & sneeze!)
   const mouthY = 54;
   ctx.strokeStyle = '#2d161a';
   ctx.lineWidth = 3.2;
   ctx.lineCap = 'round';
 
-  if (isSneezing) {
+  if (isFainted) {
+    // Shocked woozy wavy "O" faint mouth!
+    ctx.fillStyle = '#4f1b2b';
+    ctx.beginPath();
+    ctx.ellipse(0, mouthY + 4, 15, 11 + Math.sin(timeSec * 10) * 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (isSneezing) {
     ctx.fillStyle = '#5c1824';
     ctx.beginPath();
     ctx.ellipse(0, mouthY + 2, 14, 12, 0, 0, Math.PI * 2);
@@ -566,6 +609,45 @@ function drawCustomerHead(
     }
     ctx.restore();
   }
+
+  // 10. Dizzy orbiting stars & left-finger PROP HEAD grab prompt when fainted!
+  if (isFainted && opts.faint) {
+    ctx.save();
+    for (let i = 0; i < 4; i++) {
+      const a = timeSec * 4.2 + (i * Math.PI) / 2;
+      const sx = Math.cos(a) * 64;
+      const sy = -104 + Math.sin(a) * 14;
+      ctx.fillStyle = i % 2 === 0 ? '#ffd23f' : '#a7f3d0';
+      ctx.strokeStyle = '#1e1628';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    if (opts.faint.droopAmount > 0.25) {
+      const grabY = opts.faint.droopDir > 0 ? 74 : -70;
+      const pulse = 1 + Math.sin(timeSec * 10) * 0.08;
+      ctx.save();
+      ctx.translate(0, grabY);
+      ctx.scale(pulse, pulse);
+      ctx.fillStyle = 'rgba(255, 210, 63, 0.92)';
+      ctx.strokeStyle = '#1e1628';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.roundRect(-64, -14, 128, 28, 14);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#1e1628';
+      ctx.font = '800 11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(opts.faint.droopDir > 0 ? '✋ PUSH HEAD UP!' : '✋ PULL HEAD DOWN!', 0, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
 }
 
 function drawBarbershopBackdrop(ctx: CanvasRenderingContext2D, timeSec: number): void {
@@ -642,11 +724,17 @@ function drawToolCursor(ctx: CanvasRenderingContext2D, state: GameState, timeSec
   if (!state.pointerWorld || state.phase !== 'playing') return;
   const { x, y } = state.pointerWorld;
   const active = state.pointerDown;
-  const dirSign = state.bladeDir === 'nw' ? -1 : 1; // -1 = NW (up-left), +1 = NE (up-right)
-  const dirAngle = state.bladeDir === 'nw' ? -Math.PI * 0.75 : -Math.PI * 0.25;
-  const sizeMult = getBrushSizeMultiplier(state.brushSize);
-  const edgeOffset = getBladeEdgeOffset(state.activeTool, state.bladeDir, state.brushSize);
-  const baseRadius = state.activeTool === 'clippers' ? 28 : state.activeTool === 'razor' ? 19 : 11;
+  const dirAngle = state.bladeAngle;
+  const sizeMult = state.brushScale;
+  const edgeOffset = getBladeEdgeOffset(state.activeTool, state.bladeAngle, state.brushScale);
+  const baseRadius =
+    state.activeTool === 'clippers'
+      ? 28
+      : state.activeTool === 'razor'
+        ? 19
+        : state.activeTool === 'growSpray'
+          ? 32
+          : 11;
   const radius = baseRadius * sizeMult;
 
   const ex = x + edgeOffset.x;
@@ -655,19 +743,22 @@ function drawToolCursor(ctx: CanvasRenderingContext2D, state: GameState, timeSec
   ctx.save();
 
   // 1. Directional active cutting-edge arc centered on the sharp blade edge (ex, ey)
-  //    Glowing solid arc faces the cutting direction (NW or NE); faint dotted guard faces away!
   ctx.strokeStyle =
     state.activeTool === 'razor'
       ? active
         ? 'rgba(255, 45, 75, 0.95)'
-        : 'rgba(255, 45, 75, 0.58)'
-      : state.activeTool === 'scissors'
+        : 'rgba(255, 45, 75, 0.62)'
+      : state.activeTool === 'growSpray'
         ? active
-          ? 'rgba(46, 213, 180, 0.95)'
-          : 'rgba(46, 213, 180, 0.65)'
-        : active
-          ? 'rgba(255, 214, 70, 0.95)'
-          : 'rgba(255, 255, 255, 0.7)';
+          ? 'rgba(52, 211, 153, 0.95)'
+          : 'rgba(52, 211, 153, 0.65)'
+        : state.activeTool === 'scissors'
+          ? active
+            ? 'rgba(46, 213, 180, 0.95)'
+            : 'rgba(46, 213, 180, 0.65)'
+          : active
+            ? 'rgba(255, 214, 70, 0.95)'
+            : 'rgba(255, 255, 255, 0.72)';
   ctx.lineWidth = active ? 3.5 : 2.5;
   ctx.beginPath();
   ctx.arc(ex, ey, radius, dirAngle - 1.35, dirAngle + 1.35);
@@ -687,7 +778,7 @@ function drawToolCursor(ctx: CanvasRenderingContext2D, state: GameState, timeSec
     const lineHalf = 24 * sizeMult;
     const perpX = -Math.sin(dirAngle);
     const perpY = Math.cos(dirAngle);
-    ctx.strokeStyle = active ? 'rgba(46, 213, 180, 0.95)' : 'rgba(255, 255, 255, 0.75)';
+    ctx.strokeStyle = active ? 'rgba(46, 213, 180, 0.95)' : 'rgba(255, 255, 255, 0.78)';
     ctx.lineWidth = 2;
     ctx.setLineDash([5, 4]);
     ctx.beginPath();
@@ -697,15 +788,14 @@ function drawToolCursor(ctx: CanvasRenderingContext2D, state: GameState, timeSec
     ctx.setLineDash([]);
   }
 
-  // 2. Stylized directional tool handle pointing clearly NW (↖) or NE (↗)
+  // 2. Stylized directional tool rotated smoothly to state.bladeAngle!
   ctx.translate(x, y);
-  ctx.scale(dirSign < 0 ? 1 : -1, 1); // mirror horizontally for NE vs NW!
+  ctx.rotate(dirAngle + Math.PI / 2);
 
   if (state.activeTool === 'clippers') {
     const jitter = active ? Math.sin(timeSec * 90) * 1.8 : 0;
-    const sc = 0.78 + sizeMult * 0.26;
-    ctx.translate(12 + jitter, 14);
-    ctx.rotate(-Math.PI * 0.25); // points up-left (NW) in local unmirrored space!
+    const sc = 0.74 + sizeMult * 0.26;
+    ctx.translate(jitter, 12);
     ctx.scale(sc, sc);
     ctx.fillStyle = '#e03e52';
     ctx.strokeStyle = '#1b1420';
@@ -714,53 +804,94 @@ function drawToolCursor(ctx: CanvasRenderingContext2D, state: GameState, timeSec
     ctx.roundRect(-13, -4, 26, 38, 8);
     ctx.fill();
     ctx.stroke();
-    // Metal cutting guard teeth at the tip
     ctx.fillStyle = '#e4eaf2';
     ctx.fillRect(-16, -15, 32, 13);
     ctx.strokeRect(-16, -15, 32, 13);
   } else if (state.activeTool === 'scissors') {
     const open = active ? Math.abs(Math.sin(timeSec * 28)) * 0.26 : 0.2;
-    ctx.translate(8, 10);
-    ctx.rotate(-Math.PI * 0.25);
+    ctx.translate(0, 10);
     ctx.strokeStyle = '#e6ecf5';
     ctx.lineWidth = 4;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(-4, -18);
-    ctx.lineTo(14 * Math.sin(open) + 6, 14);
-    ctx.moveTo(-4, -18);
-    ctx.lineTo(-14 * Math.sin(open) - 6, 14);
+    ctx.moveTo(0, -20);
+    ctx.lineTo(14 * Math.sin(open) + 5, 14);
+    ctx.moveTo(0, -20);
+    ctx.lineTo(-14 * Math.sin(open) - 5, 14);
     ctx.stroke();
-    // Teal precision finger rings
     ctx.strokeStyle = '#1d9a8f';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.arc(8, 19, 5.5, 0, Math.PI * 2);
     ctx.arc(-8, 19, 5.5, 0, Math.PI * 2);
     ctx.stroke();
+  } else if (state.activeTool === 'growSpray') {
+    // Fizzy emerald Hair Growth Spray can!
+    ctx.translate(0, 14);
+    ctx.fillStyle = '#10b981';
+    ctx.strokeStyle = '#1b1420';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(-12, -2, 24, 34, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(-6, -11, 12, 9, 3);
+    ctx.fill();
+    ctx.stroke();
+    if (active) {
+      ctx.fillStyle = 'rgba(110, 231, 183, 0.45)';
+      ctx.beginPath();
+      ctx.moveTo(0, -12);
+      ctx.lineTo(-22 * sizeMult, -42 * sizeMult);
+      ctx.lineTo(22 * sizeMult, -42 * sizeMult);
+      ctx.closePath();
+      ctx.fill();
+    }
   } else {
-    // Gleaming angled straight razor pointing NW / NE
-    ctx.translate(10, 10);
-    ctx.rotate(-Math.PI * 0.25);
-    ctx.fillStyle = '#f2f7fc';
+    // Classic Folding Barber Straight Razor (shaving blade — NOT a butcher knife!)
+    ctx.translate(0, 6);
+    ctx.fillStyle = '#eef4fb';
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-4, -26);
+    ctx.quadraticCurveTo(3, -27, 5, -21);
+    ctx.lineTo(5, 2);
+    ctx.lineTo(-4, 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Honed shaving edge glint
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-3, -24);
+    ctx.lineTo(-3, 0);
+    ctx.stroke();
+    // Brass pivot rivet
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(1, 5, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Hinged warm tortoiseshell folding razor handle
+    ctx.save();
+    ctx.translate(1, 6);
+    ctx.rotate(0.62);
+    ctx.fillStyle = '#8b4513';
     ctx.strokeStyle = '#1b1420';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(-6, -24, 10, 26, 2);
+    ctx.roundRect(-4.5, 0, 9, 32, 4.5);
     ctx.fill();
     ctx.stroke();
-    // Red sharp-edge glint line on cutting edge
-    ctx.strokeStyle = '#ff334b';
-    ctx.lineWidth = 2;
+    ctx.fillStyle = '#fde68a';
     ctx.beginPath();
-    ctx.moveTo(-6, -22);
-    ctx.lineTo(-6, 0);
-    ctx.stroke();
-    ctx.fillStyle = '#242030';
-    ctx.beginPath();
-    ctx.roundRect(-5, 2, 10, 24, 4);
+    ctx.arc(0, 16, 2, 0, Math.PI * 2);
     ctx.fill();
-    ctx.stroke();
+    ctx.restore();
   }
 
   ctx.restore();
@@ -807,7 +938,7 @@ function drawSpeechCallout(ctx: CanvasRenderingContext2D, state: GameState): voi
   ctx.fillStyle = fg;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, WORLD_W / 2, y - 3);
+  ctx.fillText(text, WORLD_W / 2, y - 3, bw - 22);
   ctx.restore();
 }
 
@@ -885,6 +1016,7 @@ export function renderMainCanvas(
     showDangerGlow: state.phase === 'playing',
     activeTool: state.activeTool,
     distraction: state.distraction,
+    faint: state.faint,
     baldRatio: state.baldRatio,
   });
   ctx.restore();
@@ -932,11 +1064,32 @@ export function renderHudOverlays(
   state: GameState,
   timeSec: number
 ): void {
-  // Speech, Distraction status & Hazard telegraph callouts stay crisp & unzoomed!
+  // Speech, Faint Rescue Bar, Distraction status & Hazard telegraph callouts stay crisp & unzoomed!
   drawSpeechCallout(ctx, state);
   drawHazardTelegraphBanner(ctx, state, timeSec);
 
-  if (state.phase === 'playing' && state.distraction && state.hazard.stage !== 'telegraph') {
+  if (state.phase === 'playing' && state.faint.active) {
+    const pct = Math.min(1, state.faint.recoveryProgress / Math.max(1, state.faint.recoveryNeeded));
+    ctx.save();
+    ctx.translate(WORLD_W / 2, 134);
+    ctx.fillStyle = '#7c2d12';
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(-142, -17, 284, 34, 17);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#22c55e';
+    ctx.beginPath();
+    ctx.roundRect(-138, -13, 276 * pct, 26, 13);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('😵 FAINTED! PROP HEAD + 🧴 GROW SPRAY!', 0, 0);
+    ctx.restore();
+  } else if (state.phase === 'playing' && state.distraction && state.hazard.stage !== 'telegraph') {
     ctx.save();
     ctx.translate(WORLD_W / 2, 134);
     ctx.fillStyle = '#1d9a8f';
@@ -952,6 +1105,26 @@ export function renderHudOverlays(
     ctx.textBaseline = 'middle';
     const secLeft = state.distraction.remaining.toFixed(1);
     ctx.fillText(`🧖 DISTRACTED ${secLeft}s — CAN'T SEE CUTS!`, 0, 0);
+    ctx.restore();
+  }
+
+  // Floating green "+2s CLEAN!" time-replenish popup!
+  if (state.phase === 'playing' && state.timeBonusFlash > 0.02) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, state.timeBonusFlash * 1.4);
+    const lift = (1 - state.timeBonusFlash) * 24;
+    ctx.fillStyle = '#16a34a';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(128, 86 - lift, 96, 24, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(state.lastTimeBonusText || '+2s CLEAN!', 176, 98 - lift);
     ctx.restore();
   }
 

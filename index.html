@@ -71,15 +71,10 @@
           </div>
         </div>
 
-        <!-- Precision & Comedy Control Strip (visible during playing) -->
+        <!-- Precision & Comedy Control Strip (Pinch=Size, Twist=Angle + Zoom + Stall!) -->
         <div id="control-strip" class="control-strip hidden">
-          <button id="dir-btn" class="ctrl-pill" type="button" aria-label="Flip blade direction">
-            ↖ NW
-          </button>
-          <div class="size-group" role="group" aria-label="Blade size">
-            <button class="size-btn" data-size="S" type="button">S</button>
-            <button class="size-btn active" data-size="M" type="button">M</button>
-            <button class="size-btn" data-size="L" type="button">L</button>
+          <div id="gesture-badge" class="gesture-badge" title="Pinch to resize, 2-finger twist to angle">
+            🤏 1.0x • ↖ NW
           </div>
           <button id="zoom-btn" class="ctrl-pill" type="button" aria-label="Toggle head zoom">
             🔍 1x
@@ -94,17 +89,29 @@
           <button class="tool-btn active" data-tool="clippers" type="button">
             <span class="tool-emoji">🪒</span>
             <span class="tool-name">CLIPPERS</span>
-            <span class="tool-sub">FAST BUZZ</span>
+            <span class="tool-sub">ZERO BUZZ</span>
           </button>
           <button class="tool-btn" data-tool="scissors" type="button">
             <span class="tool-emoji">✂️</span>
             <span class="tool-name">SCISSORS</span>
-            <span class="tool-sub">CALM SHAPE</span>
+            <span class="tool-sub">CALM TRIM</span>
           </button>
           <button class="tool-btn" data-tool="razor" type="button">
-            <span class="tool-emoji">🔪</span>
-            <span class="tool-name">RAZOR</span>
-            <span class="tool-sub">ZERO BALD</span>
+            <span class="tool-emoji tool-svg" aria-hidden="true">
+              <svg viewBox="0 0 36 36" width="24" height="24">
+                <path d="M9 6 C14 5 18 7 18 11 L18 22 L10 22 Z" fill="#e8f1fa" stroke="#1e1628" stroke-width="2.2" stroke-linejoin="round"/>
+                <line x1="11.5" y1="8" x2="11.5" y2="20" stroke="#38bdf8" stroke-width="1.6"/>
+                <rect x="16" y="19" width="14" height="6" rx="3" transform="rotate(28 18 22)" fill="#8b4513" stroke="#1e1628" stroke-width="2.2"/>
+                <circle cx="16.5" cy="21.5" r="2.6" fill="#f59e0b" stroke="#1e1628" stroke-width="1.5"/>
+              </svg>
+            </span>
+            <span class="tool-name">BLADE</span>
+            <span class="tool-sub">BALD SHINE</span>
+          </button>
+          <button class="tool-btn" data-tool="growSpray" type="button">
+            <span class="tool-emoji">🧴</span>
+            <span class="tool-name">GROW</span>
+            <span class="tool-sub">RESCUE</span>
           </button>
           <button id="done-btn" class="done-btn" type="button">
             <span class="done-check">✓</span>
@@ -123,10 +130,10 @@
               <strong>Over-cut, nick an ear, or miss a sneeze</strong> and they'll storm out!
             </p>
             <div class="title-rules">
-              <span>↖↗ Angle blades away from ears</span>
-              <span>✂️ Scissors = Safe line-trim</span>
-              <span>🔪 Razor = Go shiny bald ✨</span>
-              <span>🧖 STALL = Blind &amp; calm anger!</span>
+              <span>🤏 Pinch = Size • 🔄 Twist = Angle</span>
+              <span>🪒 Trim first before Shaving Blade!</span>
+              <span>😵 Faint? Prop head + 🧴 Grow!</span>
+              <span>⏱ Clean cuts add +2s time!</span>
             </div>
             <button id="start-btn" class="primary-cta" type="button">OPEN SHOP</button>
             <div id="best-score-line" class="best-score-line hidden"></div>
