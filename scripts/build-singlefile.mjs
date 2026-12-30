@@ -6,6 +6,7 @@ const distDir = path.join(rootDir, 'dist');
 const htmlPath = path.join(distDir, 'index.html');
 
 let html = fs.readFileSync(htmlPath, 'utf8');
+let bundledJs = '';
 
 // Inline CSS links
 html = html.replace(
@@ -16,15 +17,23 @@ html = html.replace(
   }
 );
 
-// Inline module JS scripts as classic deferred/DOM-ready inline script (safe in file://, data:, and sandboxed artifact webviews!)
+// Extract module script from <head> and re-inject as a classic IIFE <script> right before </body>
 html = html.replace(
   /<script\s+type="module"[^>]*src="(\.\/assets\/[^"]+\.js)"[^>]*><\/script>/g,
   (_m, relPath) => {
     const js = fs.readFileSync(path.join(distDir, relPath), 'utf8');
-    // Escape </script> defensively if ever present
-    const safeJs = js.replace(/<\/script>/gi, '<\\/script>');
-    return `<script type="module">\n${safeJs}\n</script>`;
+    bundledJs += js.replace(/<\/script>/gi, '<\\/script>') + '\n';
+    return '';
   }
+);
+
+if (!bundledJs.trim()) {
+  throw new Error('Could not find built JS bundle to inline');
+}
+
+html = html.replace(
+  /<\/body>/i,
+  `<script>\n(function(){"use strict";\n${bundledJs}\n})();\n</script>\n</body>`
 );
 
 const outPath = path.join(distDir, 'barber-panic-standalone.html');

@@ -1,5 +1,28 @@
 import './style.css';
 import { sfx } from './audio/sfx';
+
+// Polyfill CanvasRenderingContext2D.roundRect for older mobile Safari / embedded WebViews
+if (
+  typeof CanvasRenderingContext2D !== 'undefined' &&
+  typeof CanvasRenderingContext2D.prototype.roundRect !== 'function'
+) {
+  CanvasRenderingContext2D.prototype.roundRect = function (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    radii?: number | DOMPointInit | Iterable<number | DOMPointInit>
+  ) {
+    const rawR = typeof radii === 'number' ? radii : Array.isArray(radii) ? Number(radii[0] ?? 0) : 0;
+    const r = Math.max(0, Math.min(rawR, Math.abs(w) / 2, Math.abs(h) / 2));
+    this.moveTo(x + r, y);
+    this.arcTo(x + w, y, x + w, y + h, r);
+    this.arcTo(x + w, y + h, x, y + h, r);
+    this.arcTo(x, y + h, x, y, r);
+    this.arcTo(x, y, x + w, y, r);
+    this.closePath();
+  };
+}
 import {
   beginShift,
   createInitialState,
